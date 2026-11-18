@@ -5,7 +5,7 @@
 把张择端笔下的汴京重建成一个**可以走进去的 3D 世界**：郊野晨雾 → 汴河漕船 → 虹桥（船将撞未撞）→ 驼队与城楼 → 河岸说书 → 孙羊正店与医铺 → 拉高回望。场景里的桥、船、楼、人、牲畜、树，共 **25 件三维物体，全部由 Aholo Lux3D 用文字生成**；再用 three.js 组成场景，配上水墨风格渲染，既能在浏览器里实时漫游，也能逐帧渲染成 90 秒的 1080p 成片。
 
 **在线查看**
-- 成片与汇报 PPT：<https://comp.huayanai.online/aholo/>
+- 成片、汇报 PPT 与**在线自由漫游**：<https://comp.huayanai.online/aholo/>（漫游入口 <https://comp.huayanai.online/aholo/play/>，需要电脑）
 - 汇报 PPT 的 PDF 版：[`docs/汴京清明-路演汇报PPT.pdf`](docs/汴京清明-路演汇报PPT.pdf)
 
 **团队成员：** 胡昊、siuser小伟
@@ -61,13 +61,25 @@ pnpm film:qa                    # 碰撞审计：人 / 船 / 车 / 建筑之间�
 
 单帧截图请用 `node tools/frame-at.mjs 8620 <前缀> 20 50`（确定性模式）；页面刚加载时的第一张普通截图会偏暗，那是截图假象，不是画面。
 
+### 部署成网页（可选）
+
+模型包原始约 230MB，直接放到网上太大。`pnpm kit:optimize` 会把它压到约 22MB（丢掉场景用不到的法线 / 金属度 / 粗糙度贴图，底色贴图缩小并转 WebP，几何用 meshopt 压缩；画面几乎不变，场景代码已内置 meshopt 解码）：
+
+```bash
+pnpm kit:optimize                         # demos/bianjing3d/public/kit → out/kit_opt（约 22MB）
+pnpm film:build                           # → demos/bianjing3d/dist
+cp -R out/kit_opt demos/bianjing3d/dist/kit
+```
+
+之后把 `dist/` 放到任意静态托管即可。我们的在线版是在构建时注入 `__FORCE_WALK__`，让页面只保留“自由漫游”模式（电脑用键盘鼠标；手机会提示改用电脑）。
+
 ## 目录
 
 ```
 demos/bianjing3d/     场景：index.html + main.js（three.js、水墨后处理、步态、车道、自由漫游）
 scripts/txt3d-kit.ts  25 件资产的 Lux3D 文生 3D 提示词与批量生成脚本（并发 5 路、可断点续跑）
 server/aholo.ts       Aholo 开放平台的最小客户端（文生 3D 任务、轮询、下载）
-tools/                逐帧渲染、碰撞审计、音轨合成、单帧截图
+tools/                逐帧渲染、碰撞审计、音轨合成、单帧截图、模型包压缩（optimize-kit.mjs）
 docs/                 汇报 PPT 的 PDF、验收标准、v4/v5 设计、15 轮评审记录
 ```
 

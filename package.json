@@ -10,15 +10,21 @@
     "film:build": "vite build demos/bianjing3d",
     "film:audio": "python3 tools/make_soundtrack.py",
     "film:render": "node tools/render-frames.mjs 8620 out/qingming-v5-3d.mp4",
-    "film:qa": "node tools/qa-collide.mjs"
+    "film:qa": "node tools/qa-collide.mjs",
+    "kit:optimize": "node tools/optimize-kit.mjs demos/bianjing3d/public/kit out/kit_opt"
   },
   "dependencies": {
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/node": "^26.6.6",
     "@types/three": "^0.187.0",
+    "meshoptimizer": "^1.3.0",
     "playwright-core": "^1.65.1",
+    "sharp": "^0.35.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.6"

@@ -1,11 +1,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 /* ====== 《清明上河图》汴京三维：Lux3D 文生 3D 资产 + three.js 场景 ====== */
 const Q = new URLSearchParams(location.search);
 const SEEK = Q.has("t") ? +Q.get("t") : null;
 const AUTO = Q.has("auto") || SEEK != null;
-const WALK = Q.has("walk");   // ?walk=1 : free first-person walk mode (WASD + mouse); film/render paths are untouched
+const WALK = Q.has("walk") || (typeof __FORCE_WALK__ !== "undefined");   // __FORCE_WALK__ can be injected at build time (vite `define`) to make a walk-only build, e.g. for the online page   // ?walk=1 : free first-person walk mode (WASD + mouse); film/render paths are untouched
+const KIT_DIR = Q.get("kit") || "kit";   // where the *.glb files live (default ./kit/); ?kit=kit_opt etc. for testing
 const DET = Q.has("det");   // deterministic frame-by-frame mode: time is driven only by window.__step(t)
 const TOTAL = 90;
 const rnd = (() => { let s = 20261116; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); })();
@@ -112,7 +114,7 @@ const KIT = {
   house:    ["house", "x", 7, 0],
   pavilion: ["pavilion", "x", 5.2, 0],
 };
-const loader = new GLTFLoader();
+const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);   // optimized kits (tools/optimize-kit.mjs) use EXT_meshopt_compression + WebP textures
 function shrink(tex, px) {
   const im = tex.image; if (!im || !im.width || im.width <= px) return tex;
   const c = document.createElement("canvas"); const s = px / Math.max(im.width, im.height); c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
@@ -121,7 +123,7 @@ function shrink(tex, px) {
 }
 async function loadAsset(name) {
   const [file, axis, size, face] = KIT[name];
-  let g; try { g = await loader.loadAsync(`./kit/${file}.glb`); } catch { return null; }
+  let g; try { g = await loader.loadAsync(`./${KIT_DIR}/${file}.glb`); } catch { return null; }
   const root = g.scene; root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(root), sz = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
   const s = size / (axis === "y" ? sz.y : axis === "z" ? sz.z : sz.x);
@@ -165,7 +167,8 @@ function walkPatch(m, geo) {
 }
 const HUMANS = ["porter", "scholar", "elder", "woman", "child", "soldier", "merchant", "monk"];
 const ASSETS = {}; window.__dims = () => Object.fromEntries(Object.entries(ASSETS).map(([k, a]) => [k, a && [a.w.toFixed(1), a.h.toFixed(1), a.d.toFixed(1)]]));
-await Promise.all(Object.keys(KIT).map(async (n) => { ASSETS[n] = await loadAsset(n); }));
+{ const names = Object.keys(KIT); let done = 0; const st = document.getElementById("stxt"); if (st) st.textContent = `载入画卷… 0 / ${names.length}`;
+  await Promise.all(names.map(async (n) => { ASSETS[n] = await loadAsset(n); done++; if (st) st.textContent = `载入画卷… ${done} / ${names.length}`; })); }
 
 /* instances: static ones are chunked by x so frustum culling works; dynamic ones update every frame */
 const dyn = [];            // {asset, fn(t)->{x,y,z,ry,s}, objs:[{im,idx}]}
@@ -521,7 +524,7 @@ function walkReset() {
 if (WALK) {
   const hud = document.createElement("div");
   hud.style.cssText = "position:fixed;left:2vw;bottom:2.4vh;z-index:20;color:#f4ecd6;font:14px/1.9 'Songti SC',serif;letter-spacing:.12em;text-shadow:0 1px 4px #000a;background:#0006;padding:10px 16px;border-radius:6px;pointer-events:none;display:none";
-  hud.innerHTML = "WASD / 方向键 行走 · 鼠标环顾 · Shift 疾行<br>R 回到起点 · Esc 释放鼠标";
+  hud.innerHTML = "WASD / 方向键 行走 · 鼠标环顾 · Shift 疾行<br>R 回到起点 · Esc 释放鼠标" + (location.pathname.startsWith("/aholo/") ? "<br><a href=\"/aholo/\" style=\"color:#d89a63;pointer-events:auto\">← 返回展示页</a>" : "");
   document.body.appendChild(hud); wk.hud = hud;
   addEventListener("keydown", (e) => { const k = e.key.toLowerCase(); if (k === "r") walkReset(); wk.keys.add(k); if (k.startsWith("arrow") || k === " ") e.preventDefault(); });
   addEventListener("keyup", (e) => wk.keys.delete(e.key.toLowerCase()));
@@ -579,7 +582,14 @@ async function begin() {
 }
 stxt.textContent = "点击入画";
 function beginWalk() { startEl.style.opacity = 0; setTimeout(() => (startEl.style.display = "none"), 900); walkReset(); wk.on = true; wk.hud.style.display = "block"; try { const pr = cv.requestPointerLock(); if (pr && pr.catch) pr.catch(() => {}); } catch {} wk.hud.style.transition = "opacity 2s"; setTimeout(() => (wk.hud.style.opacity = .0), 14000); wk.hud.style.transition = "opacity 2s"; }
-if (WALK) { stxt.textContent = "点击入画 · 自由漫游"; startEl.addEventListener("click", beginWalk, { once: true }); }
+if (WALK) {
+  if (matchMedia("(pointer: coarse)").matches && !matchMedia("(pointer: fine)").matches) {   // phones / tablets: no keyboard + mouse
+    stxt.innerHTML = "自由漫游需要电脑的键盘和鼠标<br><br><a href=\"/aholo/video/\" style=\"color:#d89a63\">先去看 90 秒成片</a>"; stxt.style.animation = "none"; stxt.style.lineHeight = "2";
+  } else {
+    stxt.innerHTML = "点击入画 · 自由漫游<br><span style=\"font-size:.8em;letter-spacing:.3em;color:#8d7f58\">W A S D 行走 · 鼠标环顾 · Shift 疾行</span>"; stxt.style.lineHeight = "2.2";
+    startEl.addEventListener("click", beginWalk, { once: true });
+  }
+}
 else if (AUTO) { startEl.style.display = "none"; playing = SEEK == null && !DET; document.title = "ready"; } else startEl.addEventListener("click", begin, { once: true });
 requestAnimationFrame(frame);
 window.__setT = (v) => { T = v; };
