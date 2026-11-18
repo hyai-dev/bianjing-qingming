@@ -134,7 +134,7 @@ async function loadAsset(name) {
     if (!o.isMesh) return;
     const m = o.material.clone(); if (m.map) m.map = shrink(m.map, HUMANS.includes(name) ? 2048 : 1024); if (name === "bridge") { m.color.setRGB(1.5, 1.4, 1.25); m.side = THREE.FrontSide; }   // double-sided bridge material darkens the whole frame
     m.normalMap = null; m.metalnessMap = null; m.roughnessMap = null; m.metalness = 0; m.roughness = 0.9; m.envMapIntensity = 0;
-    if (m.emissiveMap) m.emissiveMap = null; if (name === "willow") m.color.setRGB(1.0, 1.45, 0.62); if (name === "pine") m.color.setRGB(.86, .98, .84); silk(m, 1); if (HUMANS.includes(name)) walkPatch(m, o.geometry);
+    if (m.emissiveMap) m.emissiveMap = null; if (name === "willow") m.color.setRGB(1.0, 1.45, 0.62); if (name === "pine") m.color.setRGB(.86, .98, .84); silk(m, 1); if (HUMANS.includes(name)) walkPatch(m, o.geometry, KIT[name][2]);
     parts.push({ geo: o.geometry, mat: m, mw: o.matrixWorld.clone() });
   });
   let keel = 0;
@@ -144,12 +144,12 @@ async function loadAsset(name) {
   return { name, norm, parts, h: sz.y * s, w: sz.x * s, d: sz.z * s, keel };
 }
 const walkU = { time: { value: 0 } };
-function walkPatch(m, geo) {
+function walkPatch(m, geo, worldH) {
   geo.computeBoundingBox(); const bb = geo.boundingBox, H = bb.max.y - bb.min.y, cx = (bb.max.x + bb.min.x) / 2, Y0 = bb.min.y;
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh) => {
-    prev(sh); sh.uniforms.uWT = walkU.time; sh.uniforms.uWH = { value: H }; sh.uniforms.uWY0 = { value: Y0 }; sh.uniforms.uWCx = { value: cx };
-    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float uWT,uWH,uWY0,uWCx;")
+    prev(sh); sh.uniforms.uWT = walkU.time; sh.uniforms.uWH = { value: H }; sh.uniforms.uWY0 = { value: Y0 }; sh.uniforms.uWCx = { value: cx }; sh.uniforms.uSG = { value: WALK ? 1 : 0 }; sh.uniforms.uWHW = { value: worldH || 1.7 };
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float uWT,uWH,uWY0,uWCx,uSG,uWHW;\nattribute float aSpd;")
       .replace("#include <begin_vertex>", `#include <begin_vertex>
       {
         float wph = float(gl_InstanceID) * 2.399;
@@ -158,9 +158,15 @@ function walkPatch(m, geo) {
         float side = position.x >= uWCx ? 1.0 : -1.0;
         float cad = 8.5 * (0.78 + 0.44 * fract(float(gl_InstanceID) * 0.618));
         float amp = 0.17 * (0.75 + 0.5 * fract(float(gl_InstanceID) * 0.371));
+        float bobF = 8.5; float bobA = 0.012;
+        if (uSG > 0.5) {   // walk mode: legs follow the person's real speed (no moon-walking), standing people stand still
+          amp = aSpd > 0.04 ? 0.17 : 0.0;
+          cad = 3.14159 * aSpd / (2.0 * 0.17 * uWHW);
+          bobF = cad; bobA = amp > 0.0 ? 0.012 : 0.0;
+        }
         float sw = sin(uWT * cad + wph + (side > 0.0 ? 0.0 : 3.14159));
         transformed.z += sw * amp * uWH * leg;
-        transformed.y += max(0.0, -sw * side * 0.0) + (1.0 - leg) * 0.0 + abs(sin(uWT * 8.5 + wph)) * 0.012 * uWH;
+        transformed.y += max(0.0, -sw * side * 0.0) + (1.0 - leg) * 0.0 + abs(sin(uWT * bobF + wph)) * bobA * uWH;
       }`);
   };
   m.customProgramCacheKey = () => "silkwalk";
@@ -221,7 +227,8 @@ for (let x = -45; x > -78; x -= 8.5) addStatic("house", x + R(-1, 1), -29, 0, R(
 for (let i = 0; i < 6; i++) { let px = R(-44, 72); if (Math.abs(px) < 14) px += 28; addStatic("pine", px, R(13, 16), R(0, 360), R(.7, .95)); }
 for (let i = 0; i < 6; i++) addStatic("willow", R(-40, 70), R(RIVER + .6, RIVER + 1.8), R(0, 360), R(.7, .95));
 /* ===== animated: boats on the canal, caravan, porters, cart, crowds ===== */
-const bobY = (t, ph, a = .03) => Math.abs(Math.sin(t * 2.2 + ph)) * a;
+const GAIT_K = WALK ? 5.4 : 5.2 / .3, BOB_K = WALK ? .3 : 1;   // walk mode: body cadence matches the legs (see walkPatch)
+const bobY = (t, ph, a = .03) => Math.abs(Math.sin(t * 2.2 + ph)) * a * BOB_K;
 // cargo boats: height from the MEASURED keel so the hull sits in the water (not hovering, not sunk)
 const BOAT_DRAFT = 0.85;
 const wrapB = (x) => ((((x + 75) % 150) + 150) % 150) - 75;
@@ -270,8 +277,8 @@ addDyn("cart", (t) => ({ x: -56, y: hAt(-56, -12.4), z: -12.4, ry: Math.PI / 2 +
 const NLANES = [{ z: -9.0, v: -0.45, n: 30 }, { z: -10.1, v: -0.60, n: 30 }, { z: -11.2, v: 0.50, n: 30 }];
 for (const L of NLANES) for (let i = 0; i < L.n; i++) {
   const x0 = -75 + i * (150 / L.n), ph = R(0, 6.28), nm = pickHuman();
-  addDyn(nm, (t) => { const x = wrap(x0 + L.v * t, -75, 150), z = detour(x, L.z + Math.sin(t * .3 + ph) * .03, 3.6) - 3.4 * (1 - THREE.MathUtils.smoothstep(Math.abs(x + 38.5), 2.6, 7.4)), gait = Math.sin(t * 5.2 * Math.abs(L.v) / .3 + ph);
-    return { x, y: hAt(x, z) + Math.abs(gait) * .06, z, ry: (L.v < 0 ? -Math.PI / 2 : Math.PI / 2) + gait * .06, s: 1, rz: gait * .05 }; });
+  addDyn(nm, (t) => { const x = wrap(x0 + L.v * t, -75, 150), z = detour(x, L.z + Math.sin(t * .3 + ph) * .03, 3.6) - 3.4 * (1 - THREE.MathUtils.smoothstep(Math.abs(x + 38.5), 2.6, 7.4)), gait = Math.sin(t * GAIT_K * Math.abs(L.v) + ph);
+    return { x, y: hAt(x, z) + Math.abs(gait) * .06 * BOB_K, z, ry: (L.v < 0 ? -Math.PI / 2 : Math.PI / 2) + gait * .06, s: 1, rz: gait * .05 }; });
 }
 // south-bank tow-path: walkers (z 8.4) and pack donkeys (z 9.5), both westbound, spaced evenly
 for (let i = 0; i < 14; i++) { const x0 = -60 + i * (130 / 14), ph = R(0, 6.28), nm = pickHuman();
@@ -292,13 +299,14 @@ crowd(-50, -7.0, 8, 0.85); crowd(-44, -7.0, 7, 0.85); ring(-38.5, -9.0, 11, 1.9)
 const bridgeMeshes = [], _brc = new THREE.Raycaster(), _bo = new THREE.Vector3(), _bd = new THREE.Vector3(0, -1, 0);
 const deckY = (x, z) => { _brc.set(_bo.set(x, 60, z), _bd); const h = _brc.intersectObjects(bridgeMeshes, false); return h.length ? h[0].point.y : null; };
 // people actually crossing the bridge: north foot <-> south foot, one lane per direction, evenly spaced
-for (const C of [{ x: -1.2, v: 0.55, n: 5 }, { x: 1.2, v: -0.5, n: 5 }]) for (let i = 0; i < C.n; i++) { const span = 16.4, z0 = -8.2 + i * (span / C.n), ph = R(0, 6.28), nm = pickHuman();
-  addDyn(nm, (t) => { const u = ((((z0 + 8.2 + C.v * t) % span) + span) % span), z = -8.2 + u, gait = Math.sin(t * 5.2 * Math.abs(C.v) / .3 + ph), sc = THREE.MathUtils.smoothstep(u, 0, 1.2) * (1 - THREE.MathUtils.smoothstep(u, span - 1.2, span));
-    return { x: C.x, y: surf(C.x, z) + Math.abs(gait) * .05 - (1 - sc) * 3, z, ry: C.v > 0 ? 0 : Math.PI, s: Math.max(0.01, sc), rz: gait * .04 }; }); }
-for (let i = 0; i < 16; i++) { const side = i % 2 ? 1 : -1, ph = R(0, 6.28), xx = side * 1.45, zz = R(-4.2, 4.2), nm = pickHuman(); let by;
+// walk mode: these walkers shrink/sink into the deck at the bridge ends (fine from the film camera, not up close), so they are omitted; the rail crowd below stays
+for (const C of [{ x: WALK ? -0.8 : -1.2, v: 0.55, n: 5 }, { x: WALK ? 0.8 : 1.2, v: -0.5, n: 5 }]) for (let i = 0; i < C.n; i++) { const span = 16.4, z0 = -8.2 + i * (span / C.n), ph = R(0, 6.28), nm = pickHuman();
+  if (!WALK) addDyn(nm, (t) => { const u = ((((z0 + 8.2 + C.v * t) % span) + span) % span), z = -8.2 + u, gait = Math.sin(t * GAIT_K * Math.abs(C.v) + ph), sc = THREE.MathUtils.smoothstep(u, 0, 1.2) * (1 - THREE.MathUtils.smoothstep(u, span - 1.2, span));
+    return { x: C.x, y: surf(C.x, z) + Math.abs(gait) * .05 * BOB_K - (1 - sc) * 3, z, ry: C.v > 0 ? 0 : Math.PI, s: Math.max(0.01, sc), rz: gait * .04 }; }); }
+for (let i = 0; i < 16; i++) { const side = i % 2 ? 1 : -1, ph = R(0, 6.28), xx = side * (WALK ? 1.7 : 1.45), zr = R(-4.2, 4.2), zz = WALK ? -6.9 + Math.floor(i / 2) * 1.95 : zr, nm = pickHuman(); let by;   // walk mode: evenly spaced along the rails, clear of the walking lanes
   addDyn(nm, (t) => { if (by === undefined) by = deckY(xx, zz); const lean = Math.sin(t * 1.3 + ph) * .04; return { x: xx, y: (by ?? -80) + bobY(t, ph, .02), z: zz, ry: side * Math.PI / 2, s: 1, rz: lean }; }); }
 for (let i = 0; i < 6; i++) { const ph = R(0, 6.28), xx = R(-.9, .9), zz = R(-7.4, 7.4), nm = pickHuman(); let by;
-  addDyn(nm, (t) => { if (by === undefined) by = deckY(xx, zz); return { x: xx, y: (by ?? -80) + bobY(t, ph, .03), z: zz, ry: Math.PI / 2 * (i % 2 ? 1 : -1), s: 1 }; }); }
+  if (!WALK) addDyn(nm, (t) => { if (by === undefined) by = deckY(xx, zz); return { x: xx, y: (by ?? -80) + bobY(t, ph, .03), z: zz, ry: Math.PI / 2 * (i % 2 ? 1 : -1), s: 1 }; }); }   // walk mode: nobody stands in the walking lanes
 
 /* ---- shop signs with real glyphs (the generated models carry blank boards) ---- */
 function makeSign(text, w, h, vertical) {
@@ -330,13 +338,19 @@ for (const [name, chunks] of Object.entries(staticBuf)) {
 const byName = {}; dyn.forEach((d) => (byName[d.name] ??= []).push(d));
 for (const [name, list] of Object.entries(byName)) {
   const A = ASSETS[name];
+  if (HUMANS.includes(name)) { const spd = new Float32Array(list.length); list.forEach((d, i) => { let v = 0; for (const t0 of [30, 31.3, 47.9]) { const a = d.fn(t0), b = d.fn(t0 + 0.1); const w = Math.hypot(b.x - a.x, b.z - a.z) / 0.1; if (w < 2) { v = w; break; } } spd[i] = v < 0.05 ? 0 : v; });
+    A.parts.forEach((part) => part.geo.setAttribute("aSpd", new THREE.InstancedBufferAttribute(spd, 1))); }
   A.parts.forEach((part) => { const im = new THREE.InstancedMesh(part.geo, part.mat, list.length); im.castShadow = true; im.receiveShadow = false; im.frustumCulled = false; im.userData.mw = part.mw; scene.add(im); list.forEach((d, i) => d.objs.push([im, i])); });
 }
 const tmp = new THREE.Matrix4();
 const camNow = new THREE.Vector3();
 function updateDyn(t) {
   for (const d of dyn) { const A = ASSETS[d.name], r = d.fn(t); if (d.name === "monk") r.y -= 0.05;
-    { const dx = r.x - camNow.x, dz = r.z - camNow.z, dd = Math.hypot(dx, dz), R0 = 2.4; if (dd < R0 && Math.abs(r.y - camNow.y) < 6) { const k = dd < 1e-3 ? 1 : (R0 - dd) / dd; r.x += (dd < 1e-3 ? 1 : dx) * k; r.z += (dd < 1e-3 ? 0 : dz) * k; } } const pm = place(r.x, r.y, r.z, r.ry, r.s, 0, r.rz || 0);
+    if (WALK) {   // personal space: people sidestep a little (never shoved across the street, into the river or through each other)
+      if (!/boat/.test(d.name)) { const R1 = /camel|donkey|cart/.test(d.name) ? 1.3 : 0.85, dx = r.x - camNow.x, dz = r.z - camNow.z, dd = Math.hypot(dx, dz);
+        if (dd < R1 && Math.abs(r.y - camNow.y) < 3) { const k = (R1 - dd) / Math.max(dd, 1e-3), nx = r.x + dx * k, nz = r.z + dz * k, g0 = hAt(r.x, r.z);
+          if (Math.abs(r.y - g0) < 0.5 && hAt(nx, nz) > WATER_Y + 0.25) { r.y += hAt(nx, nz) - g0; r.x = nx; r.z = nz; } } }
+    } else { const dx = r.x - camNow.x, dz = r.z - camNow.z, dd = Math.hypot(dx, dz), R0 = 2.4; if (dd < R0 && Math.abs(r.y - camNow.y) < 6) { const k = dd < 1e-3 ? 1 : (R0 - dd) / dd; r.x += (dd < 1e-3 ? 1 : dx) * k; r.z += (dd < 1e-3 ? 0 : dz) * k; } } const pm = place(r.x, r.y, r.z, r.ry, r.s, 0, r.rz || 0);
     for (const [im, i] of d.objs) { tmp.multiplyMatrices(pm, new THREE.Matrix4().multiplyMatrices(A.norm, im.userData.mw)); im.setMatrixAt(i, tmp); } }
   for (const l of Object.values(byName)) l[0].objs.forEach(([im]) => (im.instanceMatrix.needsUpdate = true));
 }
@@ -475,7 +489,7 @@ function captions(t) {
 
 /* ---------- ?walk=1 : free first-person walk ---------- */
 const wk = { x: 0, z: 0, yaw: 0, pit: 0, eye: 2, base: 0, keys: new Set(), locked: false, boxes: null, on: false };
-window.__wk = wk; window.__dynList = () => dyn;
+window.__wk = wk; window.__dynList = () => dyn; window.__statics = () => STATICS; window.__deckY = (x, z) => deckY(x, z); window.__hAt = hAt;
 const WR = 0.35, WEYE = 1.65;
 function walkBoxes() {
   if (wk.boxes) return wk.boxes;
