@@ -1,0 +1,15 @@
+node_modules/
+dist/
+out/
+.env
+.env.*
+!.env.example
+.DS_Store
+# 模型包与音轨是生成物：用 pnpm kit:gen / pnpm film:audio 生成，不入库
+demos/bianjing3d/public/kit/*
+!demos/bianjing3d/public/kit/.gitkeep
+demos/bianjing3d/public/audio/*
+!demos/bianjing3d/public/audio/.gitkeep
+*.glb
+*.mp3
+*.mp4

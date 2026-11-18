@@ -1,0 +1,26 @@
+{
+  "name": "bianjing-qingming",
+  "version": "1.0.0",
+  "private": true,
+  "description": "汴京 · 清明 —— 《清明上河图》全 3D 水墨漫游（Aholo Lux3D 文生 3D + three.js）",
+  "type": "module",
+  "scripts": {
+    "kit:gen": "tsx scripts/txt3d-kit.ts demos/bianjing3d/public/kit",
+    "film:dev": "vite demos/bianjing3d --port 8620 --host 127.0.0.1",
+    "film:build": "vite build demos/bianjing3d",
+    "film:audio": "python3 tools/make_soundtrack.py",
+    "film:render": "node tools/render-frames.mjs 8620 out/qingming-v5-3d.mp4",
+    "film:qa": "node tools/qa-collide.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/three": "^0.187.0",
+    "playwright-core": "^1.65.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.6"
+  }
+}

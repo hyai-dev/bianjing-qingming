@@ -1,0 +1,10 @@
+import { chromium } from "playwright-core";
+const b = await chromium.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", args: ["--ignore-gpu-blocklist"] });
+const p = await b.newPage({ viewport: { width: 640, height: 360 } });
+p.on("pageerror", (e) => console.log("pageerror", e.message));
+await p.goto("http://127.0.0.1:8620/?t=40"); await p.waitForFunction(() => document.title === "ready", null, { timeout: 120000 });
+const r = await p.evaluate(() => window.__collide());
+const ks = Object.entries(r).sort((a, b) => b[1] - a[1]);
+console.log("collision groups:", ks.length, "total samples:", ks.reduce((a, [, v]) => a + v, 0));
+for (const [k, v] of ks.slice(0, 25)) console.log(v, k);
+await b.close();
