@@ -134,7 +134,7 @@ async function loadAsset(name) {
     if (!o.isMesh) return;
     const m = o.material.clone(); if (m.map) m.map = shrink(m.map, HUMANS.includes(name) ? 2048 : 1024); if (name === "bridge") { m.color.setRGB(1.5, 1.4, 1.25); m.side = THREE.FrontSide; }   // double-sided bridge material darkens the whole frame
     m.normalMap = null; m.metalnessMap = null; m.roughnessMap = null; m.metalness = 0; m.roughness = 0.9; m.envMapIntensity = 0;
-    if (m.emissiveMap) m.emissiveMap = null; if (name === "willow") m.color.setRGB(1.0, 1.45, 0.62); if (name === "pine") m.color.setRGB(.86, .98, .84); silk(m, 1); if (HUMANS.includes(name)) walkPatch(m, o.geometry, KIT[name][2]);
+    if (m.emissiveMap) m.emissiveMap = null; if (name === "willow") m.color.setRGB(1.0, 1.45, 0.62); if (name === "pine") m.color.setRGB(.86, .98, .84); silk(m, 1); if (HUMANS.includes(name)) walkPatch(m, o.geometry, KIT[name][2]); else if (name === "camel" || name === "donkey") legPatch(m, o.geometry, KIT[name][2], name === "donkey" ? -1 : 1);
     parts.push({ geo: o.geometry, mat: m, mw: o.matrixWorld.clone() });
   });
   let keel = 0;
@@ -144,6 +144,34 @@ async function loadAsset(name) {
   return { name, norm, parts, h: sz.y * s, w: sz.x * s, d: sz.z * s, keel };
 }
 const walkU = { time: { value: 0 } };
+// camels / donkeys: in walk mode their legs run a real walking cycle (lateral sequence: hind-left, front-left, hind-right, front-right)
+function legPatch(m, geo, worldLen, dir) {
+  geo.computeBoundingBox(); const bb = geo.boundingBox, H = bb.max.y - bb.min.y, ext = bb.max.x - bb.min.x, cx = (bb.max.x + bb.min.x) / 2, cz = (bb.max.z + bb.min.z) / 2;
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (sh) => {
+    prev(sh); sh.uniforms.uWT = walkU.time; sh.uniforms.uLH = { value: H }; sh.uniforms.uLY0 = { value: bb.min.y }; sh.uniforms.uLExt = { value: ext }; sh.uniforms.uLCx = { value: cx }; sh.uniforms.uLCz = { value: cz };
+    sh.uniforms.uLDir = { value: dir }; sh.uniforms.uSG = { value: WALK ? 1 : 0 }; sh.uniforms.uLWL = { value: worldLen };
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float uWT,uLH,uLY0,uLExt,uLCx,uLCz,uLDir,uSG,uLWL;\nattribute float aSpd;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+      if (uSG > 0.5 && aSpd > 0.04) {
+        float rel = (position.y - uLY0) / uLH;
+        float legw = 1.0 - smoothstep(0.16, 0.46, rel);
+        float footw = 1.0 - smoothstep(0.0, 0.22, rel);
+        float fr = ((position.x - uLCx) * uLDir) > 0.0 ? 1.0 : 0.0;
+        float sd = position.z >= uLCz ? 1.0 : 0.0;
+        float off = fr > 0.5 ? (sd > 0.5 ? 0.75 : 0.25) : (sd > 0.5 ? 0.5 : 0.0);
+        float ws = 0.3; float Aw = 0.13 * uLWL;
+        float cadw = 3.14159 * (1.0 - ws) * aSpd / Aw;
+        float p = fract((uWT * cadw + float(gl_InstanceID) * 2.399) / 6.28318 + off);
+        float zd = p < ws ? (-1.0 + 2.0 * smoothstep(0.0, 1.0, p / ws)) : (1.0 - 2.0 * (p - ws) / (1.0 - ws));
+        float lift = p < ws ? sin(3.14159 * p / ws) : 0.0;
+        transformed.x += uLDir * zd * 0.13 * uLExt * legw;
+        transformed.y += lift * 0.07 * uLExt * footw;
+      }`);
+  };
+  m.customProgramCacheKey = () => "silklegs";
+}
+
 function walkPatch(m, geo, worldH) {
   geo.computeBoundingBox(); const bb = geo.boundingBox, H = bb.max.y - bb.min.y, cx = (bb.max.x + bb.min.x) / 2, Y0 = bb.min.y;
   const prev = m.onBeforeCompile;
@@ -159,14 +187,21 @@ function walkPatch(m, geo, worldH) {
         float cad = 8.5 * (0.78 + 0.44 * fract(float(gl_InstanceID) * 0.618));
         float amp = 0.17 * (0.75 + 0.5 * fract(float(gl_InstanceID) * 0.371));
         float bobF = 8.5; float bobA = 0.012;
-        if (uSG > 0.5) {   // walk mode: legs follow the person's real speed (no moon-walking), standing people stand still
-          amp = aSpd > 0.04 ? 0.17 : 0.0;
-          cad = 3.14159 * aSpd / (2.0 * 0.17 * uWHW);
-          bobF = cad; bobA = amp > 0.0 ? 0.012 : 0.0;
-        }
+        if (uSG > 0.5) {   // walk mode: a real foot cycle driven by the person's actual speed (planted stance foot, lifted swing foot, body bob in phase); standing people stand still
+          bool moving = aSpd > 0.04; float ws = 0.4;
+          float cadw = 3.14159 * (1.0 - ws) * aSpd / (0.17 * uWHW);
+          float cyc = (uWT * cadw + wph) / 6.28318;
+          float p = fract(cyc + (side > 0.0 ? 0.0 : 0.5));
+          float zd = p < ws ? (-1.0 + 2.0 * smoothstep(0.0, 1.0, p / ws)) : (1.0 - 2.0 * (p - ws) / (1.0 - ws));
+          float lift = p < ws ? sin(3.14159 * p / ws) : 0.0;
+          float pb = fract(cyc);
+          transformed.z += moving ? zd * 0.17 * uWH * leg : 0.0;
+          transformed.y += moving ? lift * 0.07 * uWH * (1.0 - smoothstep(0.0, 0.30, rel)) + (0.5 + 0.5 * cos(12.56637 * (pb - 0.2))) * 0.016 * uWH : 0.0;
+        } else {
         float sw = sin(uWT * cad + wph + (side > 0.0 ? 0.0 : 3.14159));
         transformed.z += sw * amp * uWH * leg;
         transformed.y += max(0.0, -sw * side * 0.0) + (1.0 - leg) * 0.0 + abs(sin(uWT * bobF + wph)) * bobA * uWH;
+        }
       }`);
   };
   m.customProgramCacheKey = () => "silkwalk";
@@ -227,7 +262,7 @@ for (let x = -45; x > -78; x -= 8.5) addStatic("house", x + R(-1, 1), -29, 0, R(
 for (let i = 0; i < 6; i++) { let px = R(-44, 72); if (Math.abs(px) < 14) px += 28; addStatic("pine", px, R(13, 16), R(0, 360), R(.7, .95)); }
 for (let i = 0; i < 6; i++) addStatic("willow", R(-40, 70), R(RIVER + .6, RIVER + 1.8), R(0, 360), R(.7, .95));
 /* ===== animated: boats on the canal, caravan, porters, cart, crowds ===== */
-const GAIT_K = WALK ? 5.4 : 5.2 / .3, BOB_K = WALK ? .3 : 1;   // walk mode: body cadence matches the legs (see walkPatch)
+const GAIT_K = WALK ? 6.45 : 5.2 / .3, BOB_K = WALK ? 0 : 1;   // walk mode: body cadence matches the legs (see walkPatch)
 const bobY = (t, ph, a = .03) => Math.abs(Math.sin(t * 2.2 + ph)) * a * BOB_K;
 // cargo boats: height from the MEASURED keel so the hull sits in the water (not hovering, not sunk)
 const BOAT_DRAFT = 0.85;
@@ -340,7 +375,7 @@ for (const [name, chunks] of Object.entries(staticBuf)) {
 const byName = {}; dyn.forEach((d) => (byName[d.name] ??= []).push(d));
 for (const [name, list] of Object.entries(byName)) {
   const A = ASSETS[name];
-  if (HUMANS.includes(name)) { const spd = new Float32Array(list.length); list.forEach((d, i) => { let v = 0; for (const t0 of [30, 31.3, 47.9]) { const a = d.fn(t0), b = d.fn(t0 + 0.1); const w = Math.hypot(b.x - a.x, b.z - a.z) / 0.1; if (w < 2) { v = w; break; } } spd[i] = v < 0.05 ? 0 : v; });
+  if (HUMANS.includes(name) || name === "camel" || name === "donkey") { const spd = new Float32Array(list.length); list.forEach((d, i) => { let v = 0; for (const t0 of [30, 31.3, 47.9]) { const a = d.fn(t0), b = d.fn(t0 + 0.1); const w = Math.hypot(b.x - a.x, b.z - a.z) / 0.1; if (w < 2) { v = w; break; } } spd[i] = v < 0.05 ? 0 : v; });
     A.parts.forEach((part) => part.geo.setAttribute("aSpd", new THREE.InstancedBufferAttribute(spd, 1))); }
   A.parts.forEach((part) => { const im = new THREE.InstancedMesh(part.geo, part.mat, list.length); im.castShadow = true; im.receiveShadow = false; im.frustumCulled = false; im.userData.mw = part.mw; scene.add(im); list.forEach((d, i) => d.objs.push([im, i])); });
 }
@@ -491,7 +526,7 @@ function captions(t) {
 
 /* ---------- ?walk=1 : free first-person walk ---------- */
 const wk = { x: 0, z: 0, yaw: 0, pit: 0, eye: 2, base: 0, keys: new Set(), locked: false, boxes: null, on: false };
-window.__wk = wk; window.__dynList = () => dyn; window.__statics = () => STATICS; window.__deckY = (x, z) => deckY(x, z); window.__hAt = hAt;
+window.__wk = wk; window.__dynList = () => dyn; window.__statics = () => STATICS; window.__assets = () => ASSETS; window.__deckY = (x, z) => deckY(x, z); window.__hAt = hAt;
 const WR = 0.35, WEYE = 1.65;
 function walkBoxes() {
   if (wk.boxes) return wk.boxes;
