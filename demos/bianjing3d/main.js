@@ -292,9 +292,11 @@ const ring = (cx, cz, n, r) => {
 };
 const crowd = (cx, cz, n, r, teller = false) => { const pts = teller ? [[cx, cz]] : [];
   if (teller) addDyn("scholar", (t) => ({ x: cx, y: hAt(cx, cz) + 0.62 + Math.abs(Math.sin(t * 2.2)) * .03, z: cz, ry: Math.PI + Math.sin(t * .8) * 1.3, s: 1.04, rz: Math.sin(t * 2.6) * .1 }));
-  for (let k = 0; k < 400 && pts.length < n; k++) { const a = R(0, 6.28), d = R(0, r), fx = cx + Math.cos(a) * d, fz = cz + Math.sin(a) * d; if (pts.every(([x, z]) => Math.hypot(x - fx, z - fz) > 0.85)) pts.push([fx, fz]); }
+  // (walk mode: nobody stands on the waterline — see the hAt test below)
+  for (let k = 0; k < 400 && pts.length < n; k++) { const a = R(0, 6.28), d = R(0, r), fx = cx + Math.cos(a) * d, fz = cz + Math.sin(a) * d; if (pts.every(([x, z]) => Math.hypot(x - fx, z - fz) > 0.85) && (!WALK || hAt(fx, fz) > WATER_Y + 0.4)) pts.push([fx, fz]); }
   for (const [fx, fz] of (teller ? pts.slice(1) : pts)) { const ph = R(0, 6.28), nm = pickHuman(), yaw = Math.atan2(cx - fx, cz - fz); addDyn(nm, (t) => ({ x: fx, y: hAt(fx, fz) + bobY(t, ph, .04), z: fz, ry: yaw + Math.sin(t * .7 + ph) * .1, s: 1 })); } };
-crowd(-50, -7.0, 8, 0.85); crowd(-44, -7.0, 7, 0.85); ring(-38.5, -9.0, 11, 1.9); crowd(-59, -12.9, 7, 1.0);
+const CZ_RIVER = WALK ? -7.6 : -7.0;   // walk mode: keep the two river-side crowds between the waterline and the street lanes
+crowd(-50, CZ_RIVER, 8, 0.85); crowd(-44, CZ_RIVER, 7, 0.85); ring(-38.5, -9.0, 11, 1.9); crowd(-59, -12.9, 7, 1.0);
 // people on the bridge deck: height ray-cast from the real bridge mesh
 const bridgeMeshes = [], _brc = new THREE.Raycaster(), _bo = new THREE.Vector3(), _bd = new THREE.Vector3(0, -1, 0);
 const deckY = (x, z) => { _brc.set(_bo.set(x, 60, z), _bd); const h = _brc.intersectObjects(bridgeMeshes, false); return h.length ? h[0].point.y : null; };
@@ -349,7 +351,7 @@ function updateDyn(t) {
     if (WALK) {   // personal space: people sidestep a little (never shoved across the street, into the river or through each other)
       if (!/boat/.test(d.name)) { const R1 = /camel|donkey|cart/.test(d.name) ? 1.3 : 0.85, dx = r.x - camNow.x, dz = r.z - camNow.z, dd = Math.hypot(dx, dz);
         if (dd < R1 && Math.abs(r.y - camNow.y) < 3) { const k = (R1 - dd) / Math.max(dd, 1e-3), nx = r.x + dx * k, nz = r.z + dz * k, g0 = hAt(r.x, r.z);
-          if (Math.abs(r.y - g0) < 0.5 && hAt(nx, nz) > WATER_Y + 0.25) { r.y += hAt(nx, nz) - g0; r.x = nx; r.z = nz; } } }
+          if (Math.abs(r.y - g0) < 0.5 && hAt(nx, nz) > WATER_Y + 0.4) { r.y += hAt(nx, nz) - g0; r.x = nx; r.z = nz; } } }
     } else { const dx = r.x - camNow.x, dz = r.z - camNow.z, dd = Math.hypot(dx, dz), R0 = 2.4; if (dd < R0 && Math.abs(r.y - camNow.y) < 6) { const k = dd < 1e-3 ? 1 : (R0 - dd) / dd; r.x += (dd < 1e-3 ? 1 : dx) * k; r.z += (dd < 1e-3 ? 0 : dz) * k; } } const pm = place(r.x, r.y, r.z, r.ry, r.s, 0, r.rz || 0);
     for (const [im, i] of d.objs) { tmp.multiplyMatrices(pm, new THREE.Matrix4().multiplyMatrices(A.norm, im.userData.mw)); im.setMatrixAt(i, tmp); } }
   for (const l of Object.values(byName)) l[0].objs.forEach(([im]) => (im.instanceMatrix.needsUpdate = true));
