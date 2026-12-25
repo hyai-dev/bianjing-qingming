@@ -48,6 +48,24 @@ const MODE_LABELS = {
   scroll: "长卷",
 };
 
+const PROVENANCE_TYPES = {
+  original: {
+    id: "original",
+    label: "原卷实绘",
+    desc: "直接见于北京故宫博物院藏北宋张择端《清明上河图》原卷图像细节",
+  },
+  literature: {
+    id: "literature",
+    label: "史料补绘",
+    desc: "据《东京梦华录》《宋史》等宋代文献互证补充或场景风俗演绎",
+  },
+  debated: {
+    id: "debated",
+    label: "学界存疑",
+    desc: "学界对图像释义、建筑定名或历史寓意尚存多说，并列呈现以明边界",
+  },
+};
+
 const ICONS = {
   play: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2l7.2 4.8L5 12.8z"/></svg>`,
   pause: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>`,
@@ -187,7 +205,13 @@ export function createUIOverlay({
     deltaWater: 0,
     mastFoldDeg: 0,
     replayActive: false,
+    hookDismissed: false,
+    provenanceFilter: "all",
   };
+
+  // Bridge Lab rescue conclusion tracker (starts in collision at default 0m / 0°)
+  let bridgeWasCollision = true;
+  let bridgeConclusionShown = false;
 
   // Interactive drag guards so frame-loop updates never fight user pointers
   let draggingSplit = false;
@@ -229,7 +253,23 @@ export function createUIOverlay({
       ? `<p class="bj-attr-license">${esc(attr.licenseNote)}</p>`
       : "";
 
-    return `${sectionsHtml}${limitsHtml}${licenseHtml}`;
+    const legendHtml = `
+      <section class="bj-attr-section bj-attr-legend">
+        <h3 class="bj-attr-heading">考据溯源标签图例</h3>
+        <div class="bj-attr-legend-grid">
+          ${Object.values(PROVENANCE_TYPES)
+            .map(
+              (p) => `
+            <div class="bj-attr-legend-row">
+              <span class="bj-prov-badge is-${esc(p.id)}">${esc(p.label)}</span>
+              <span>${esc(p.desc)}</span>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </section>`;
+
+    return `${legendHtml}${sectionsHtml}${limitsHtml}${licenseHtml}`;
   }
 
   /* ---------- Build Root DOM ---------- */
@@ -307,6 +347,18 @@ export function createUIOverlay({
         </div>
       </header>
 
+      <!-- First-Screen 5s Rainbow Bridge Emergency Hook Banner -->
+      <aside class="bj-hook-banner bj-bar-surface" id="bj-hook-banner" role="region" aria-label="虹桥紧急救船任务" aria-hidden="true">
+        <div class="bj-hook-msg">
+          <span class="bj-hook-seal" aria-hidden="true">急报</span>
+          <span class="bj-hook-text">北宋虹桥急报：东来高桅客船距木拱仅数丈，实测净空 <strong class="bj-hook-cm" id="bj-hook-cm">-217 cm</strong> 必撞桥</span>
+        </div>
+        <div class="bj-hook-actions">
+          <button type="button" class="bj-hook-btn bj-hook-btn--primary" id="bj-hook-rescue">立刻救船 · 进入净空实验</button>
+          <button type="button" class="bj-hook-btn bj-hook-btn--ghost" id="bj-hook-roam">先自由漫游</button>
+        </div>
+      </aside>
+
       <!-- Subtle Desktop Walk Hint -->
       <aside class="bj-walk-hint bj-bar-surface" id="bj-walk-hint" aria-label="自由漫游键位">
         <span class="bj-kbd">W</span><span class="bj-kbd">A</span><span class="bj-kbd">S</span><span class="bj-kbd">D</span>
@@ -363,10 +415,23 @@ export function createUIOverlay({
       </div>
 
       <div class="bj-card-scroll" id="bj-card-scroll">
+        <!-- Provenance Filter & Legend Strip -->
+        <div class="bj-prov-bar" role="group" aria-label="考据溯源筛选">
+          <span class="bj-prov-bar-title">溯源</span>
+          <button type="button" class="bj-prov-filter" data-prov="all" aria-pressed="true">全部</button>
+          <button type="button" class="bj-prov-filter is-original" data-prov="original" aria-pressed="false" title="${esc(PROVENANCE_TYPES.original.desc)}">原卷实绘</button>
+          <button type="button" class="bj-prov-filter is-literature" data-prov="literature" aria-pressed="false" title="${esc(PROVENANCE_TYPES.literature.desc)}">史料补绘</button>
+          <button type="button" class="bj-prov-filter is-debated" data-prov="debated" aria-pressed="false" title="${esc(PROVENANCE_TYPES.debated.desc)}">学界存疑</button>
+        </div>
+        <p class="bj-prov-empty" id="bj-prov-empty" hidden>本境无此溯源类别条目，可切换“全部”或浏览其余五境。</p>
+
         <ul class="bj-facts" id="bj-card-facts"></ul>
 
         <div class="bj-hidden-detail" id="bj-hidden-detail">
-          <div class="bj-hidden-kicker">画中隐秘细节</div>
+          <div class="bj-hidden-kicker">
+            <span>画中隐秘细节</span>
+            <span class="bj-prov-badge is-original" id="bj-hidden-prov">原卷实绘</span>
+          </div>
           <p class="bj-hidden-text" id="bj-hidden-text"></p>
         </div>
 
@@ -419,6 +484,35 @@ export function createUIOverlay({
           </div>
 
           <p class="bj-lab-explain" id="bj-lab-explain">调节汴河水位与船桅放倒角度，实测主漕船能否安全穿过木拱虹桥。</p>
+
+          <!-- Rescue Success Conclusion Card (auto-expands when clearance > 0 after collision) -->
+          <div class="bj-lab-conclusion" id="bj-lab-conclusion" aria-live="polite" hidden>
+            <div class="bj-lab-conc-head">
+              <span class="bj-lab-conc-badge">救船成功</span>
+              <h5 class="bj-lab-conc-title">汴河过桥实测结论卡</h5>
+              <span class="bj-lab-conc-tag" id="bj-lab-conc-tag">安全通行</span>
+            </div>
+            <div class="bj-lab-conc-grid">
+              <div class="bj-lab-conc-cell">
+                <span class="bj-lab-conc-k">中轴板底高程</span>
+                <strong class="bj-lab-conc-v" id="bj-lab-conc-crown">—</strong>
+              </div>
+              <div class="bj-lab-conc-cell">
+                <span class="bj-lab-conc-k">控高木肋底</span>
+                <strong class="bj-lab-conc-v" id="bj-lab-conc-rib">—</strong>
+              </div>
+              <div class="bj-lab-conc-cell">
+                <span class="bj-lab-conc-k">水位 / 落桅角</span>
+                <strong class="bj-lab-conc-v" id="bj-lab-conc-params">—</strong>
+              </div>
+              <div class="bj-lab-conc-cell">
+                <span class="bj-lab-conc-k">实测净空余量</span>
+                <strong class="bj-lab-conc-v is-accent" id="bj-lab-conc-margin">—</strong>
+              </div>
+            </div>
+            <p class="bj-lab-conc-body"><strong>贯木拱桥力学</strong>：北宋虹桥以三节、五节圆木编织相贯，将桥面荷载沿拱弧导向两岸石墩，无需河中立柱即可腾出大跨度航道。</p>
+            <p class="bj-lab-conc-note"><strong>史料与边界</strong>：据《东京梦华录》《宋史·陈希亮传》；以上数值基于本场景三维几何标高射线实测，不含水流流速与船体吃水惯性。</p>
+          </div>
 
           <button type="button" class="bj-lab-replay-btn" id="bj-lab-replay-btn">
             ${ICONS.replay}
@@ -594,6 +688,10 @@ export function createUIOverlay({
     playBtn: $("#bj-play-btn"),
     muteBtn: $("#bj-mute-btn"),
     workshopBtn: $("#bj-workshop-btn"),
+    hookBanner: $("#bj-hook-banner"),
+    hookCm: $("#bj-hook-cm"),
+    hookRescueBtn: $("#bj-hook-rescue"),
+    hookRoamBtn: $("#bj-hook-roam"),
     walkHint: $("#bj-walk-hint"),
     scrollDock: $("#bj-scroll-dock"),
     scrubber: $("#bj-scrubber"),
@@ -606,8 +704,11 @@ export function createUIOverlay({
     cardTitle: $("#bj-card-title"),
     cardSub: $("#bj-card-sub"),
     cardClose: $("#bj-card-close"),
+    provFilterBtns: [...root.querySelectorAll(".bj-prov-filter")],
+    provEmpty: $("#bj-prov-empty"),
     cardFacts: $("#bj-card-facts"),
     hiddenDetail: $("#bj-hidden-detail"),
+    hiddenProv: $("#bj-hidden-prov"),
     hiddenText: $("#bj-hidden-text"),
     bridgeLab: $("#bj-bridge-lab"),
     labGaugeBtn: $("#bj-lab-gauge-btn"),
@@ -621,6 +722,12 @@ export function createUIOverlay({
     labMastRange: $("#bj-lab-mast-range"),
     labMastVal: $("#bj-lab-mast-val"),
     labExplain: $("#bj-lab-explain"),
+    labConclusion: $("#bj-lab-conclusion"),
+    labConcTag: $("#bj-lab-conc-tag"),
+    labConcCrown: $("#bj-lab-conc-crown"),
+    labConcRib: $("#bj-lab-conc-rib"),
+    labConcParams: $("#bj-lab-conc-params"),
+    labConcMargin: $("#bj-lab-conc-margin"),
     labReplayBtn: $("#bj-lab-replay-btn"),
     labReplayTxt: $("#bj-lab-replay-txt"),
     cardSource: $("#bj-card-source"),
@@ -673,6 +780,7 @@ export function createUIOverlay({
   [
     root.querySelector(".bj-topbar-left"),
     root.querySelector(".bj-topbar-right"),
+    refs.hookBanner,
     refs.scrollDock,
     refs.card,
     refs.drawer,
@@ -682,6 +790,45 @@ export function createUIOverlay({
   ].forEach(stopCanvasLeak);
 
   /* ---------- UI State Synchronization Helpers ---------- */
+  function syncHookBanner() {
+    const show =
+      state.started &&
+      !state.hookDismissed &&
+      !state.cardOpen &&
+      !state.drawerOpen &&
+      !state.modalOpen &&
+      !state.bridgeLabActive;
+    refs.hookBanner.classList.toggle("is-visible", show);
+    refs.hookBanner.setAttribute("aria-hidden", String(!show));
+  }
+
+  function applyProvenanceFilter() {
+    const filter = state.provenanceFilter || "all";
+    refs.provFilterBtns.forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.prov === filter));
+    });
+
+    const items = [...refs.cardFacts.querySelectorAll(".bj-fact-item")];
+    let matchCount = 0;
+
+    items.forEach((item) => {
+      const p = item.dataset.provenance || "original";
+      const isMatch = filter === "all" || p === filter;
+      item.classList.toggle("is-prov-match", filter !== "all" && isMatch);
+      item.classList.toggle("is-prov-dim", filter !== "all" && !isMatch);
+      if (isMatch) matchCount += 1;
+    });
+
+    if (!refs.hiddenDetail.hidden) {
+      const hp = refs.hiddenDetail.dataset.provenance || "original";
+      const isMatch = filter === "all" || hp === filter;
+      refs.hiddenDetail.classList.toggle("is-prov-match", filter !== "all" && isMatch);
+      refs.hiddenDetail.classList.toggle("is-prov-dim", filter !== "all" && !isMatch);
+      if (isMatch) matchCount += 1;
+    }
+
+    refs.provEmpty.hidden = !(filter !== "all" && matchCount === 0);
+  }
   function syncWorkshopDot() {
     const hasActive = state.splitEnabled || state.timeOverride !== null || state.bridgeLabActive;
     refs.workshopBtn.classList.toggle("has-active-tool", hasActive);
@@ -764,6 +911,8 @@ export function createUIOverlay({
     refs.bridgeLab.classList.toggle("is-visible", shouldShow);
     refs.labGaugeBtn.setAttribute("aria-pressed", String(state.bridgeLabActive));
     refs.labGaugeBtn.textContent = state.bridgeLabActive ? "3D 标尺 · 开" : "3D 净空标尺";
+    if (state.bridgeLabActive) state.hookDismissed = true;
+    syncHookBanner();
     syncWorkshopDot();
   }
 
@@ -776,17 +925,28 @@ export function createUIOverlay({
 
     const facts = Array.isArray(lm.facts) ? lm.facts : [];
     refs.cardFacts.innerHTML = facts
-      .map(
-        (f) => `
-        <li class="bj-fact-item">
-          <span class="bj-fact-label">${esc(f.label)}</span>
+      .map((f) => {
+        const provKey = PROVENANCE_TYPES[f.provenance] ? f.provenance : "original";
+        const provMeta = PROVENANCE_TYPES[provKey];
+        return `
+        <li class="bj-fact-item" data-provenance="${esc(provKey)}">
+          <div class="bj-fact-tags">
+            <span class="bj-fact-label">${esc(f.label)}</span>
+            <span class="bj-prov-badge is-${esc(provKey)}" title="${esc(provMeta.desc)}">${esc(provMeta.label)}</span>
+          </div>
           <span class="bj-fact-text">${esc(f.text)}</span>
-        </li>`
-      )
+        </li>`;
+      })
       .join("");
 
     if (lm.hiddenDetail) {
+      const hKey = PROVENANCE_TYPES[lm.hiddenProvenance] ? lm.hiddenProvenance : "original";
+      const hMeta = PROVENANCE_TYPES[hKey];
       refs.hiddenDetail.hidden = false;
+      refs.hiddenDetail.dataset.provenance = hKey;
+      refs.hiddenProv.className = `bj-prov-badge is-${hKey}`;
+      refs.hiddenProv.textContent = hMeta.label;
+      refs.hiddenProv.title = hMeta.desc;
       refs.hiddenText.textContent = lm.hiddenDetail;
     } else {
       refs.hiddenDetail.hidden = true;
@@ -801,6 +961,7 @@ export function createUIOverlay({
       refs.cardSource.textContent = "";
     }
 
+    applyProvenanceFilter();
     syncBridgeLabVisibility();
   }
 
@@ -823,6 +984,7 @@ export function createUIOverlay({
     refs.splitOverlay.classList.toggle("is-drawer-open", state.drawerOpen);
     refs.drawer.setAttribute("aria-hidden", String(!state.drawerOpen));
     refs.workshopBtn.setAttribute("aria-expanded", String(state.drawerOpen));
+    syncHookBanner();
   }
 
   function setCardOpen(open) {
@@ -833,6 +995,7 @@ export function createUIOverlay({
     refs.splitOverlay.classList.toggle("is-card-open", state.cardOpen);
     refs.card.setAttribute("aria-hidden", String(!state.cardOpen));
     syncActiveLandmarkPills(false);
+    syncHookBanner();
   }
 
   function setModalOpen(open) {
@@ -844,6 +1007,7 @@ export function createUIOverlay({
       refs.modal.focus();
     }
     syncPinsLayerVisibility();
+    syncHookBanner();
   }
 
   function openLandmark(id, { toggleIfSame = true, forceBridgeLab = false } = {}) {
@@ -953,6 +1117,7 @@ export function createUIOverlay({
     syncModeUI();
     syncSplitUI();
     syncPinsLayerVisibility();
+    syncHookBanner();
   }
 
   function updateState(next = {}) {
@@ -1075,6 +1240,41 @@ export function createUIOverlay({
 
     if (metrics.explanation) {
       refs.labExplain.textContent = metrics.explanation;
+    }
+
+    // Keep first-screen hook banner synced with live raycasted clearance
+    if (refs.hookCm && Number.isFinite(Number(metrics.clearanceCm))) {
+      refs.hookCm.textContent = cmText;
+    }
+
+    // Rescue success conclusion card: expands & highlights once user clears the bridge (> 0 cm) from collision
+    const clearanceNum = Number(metrics.clearanceCm);
+    if (Number.isFinite(clearanceNum) && clearanceNum <= 0) {
+      bridgeWasCollision = true;
+      bridgeConclusionShown = false;
+      refs.labConclusion.hidden = true;
+      refs.labConclusion.classList.remove("is-visible");
+    } else if (Number.isFinite(clearanceNum) && clearanceNum > 0 && bridgeWasCollision) {
+      refs.labConcCrown.textContent = formatMeters(metrics.archCrownY);
+      refs.labConcRib.textContent = formatMeters(metrics.archClearanceY);
+      const dwVal = Number.isFinite(Number(metrics.deltaWater)) ? metrics.deltaWater : state.deltaWater;
+      const mfVal = Number.isFinite(Number(metrics.mastFoldDeg)) ? metrics.mastFoldDeg : state.mastFoldDeg;
+      refs.labConcParams.textContent = `${formatSignedMeters(dwVal)} · ${Math.round(mfVal)}°`;
+      const critTxt = Number.isFinite(Number(metrics.criticalFoldDeg))
+        ? `（临界 ${Number(metrics.criticalFoldDeg).toFixed(1)}°）`
+        : "";
+      refs.labConcMargin.textContent = `${cmText}${critTxt}`;
+      refs.labConcTag.textContent = status === "safe" ? "安全通行" : "贴拱险过";
+      refs.labConcTag.className = `bj-lab-conc-tag ${statusCls}`;
+      refs.labConclusion.hidden = false;
+      refs.labConclusion.classList.add("is-visible");
+
+      if (!bridgeConclusionShown) {
+        bridgeConclusionShown = true;
+        if (state.bridgeLabActive && state.cardOpen) {
+          showToast("救船成功！已生成汴河过桥实测结论卡", 2600);
+        }
+      }
     }
 
     if (Number.isFinite(Number(metrics.deltaWater)) && !draggingWater) {
@@ -1288,6 +1488,34 @@ export function createUIOverlay({
   refs.workshopBtn.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
   refs.drawerClose.addEventListener("click", () => setDrawerOpen(false));
   refs.drawerScrim.addEventListener("click", () => setDrawerOpen(false));
+
+  // First-screen Rainbow Bridge emergency hook banner
+  refs.hookRescueBtn.addEventListener("click", () => {
+    state.hookDismissed = true;
+    syncHookBanner();
+    if (bridgeLandmark) {
+      openLandmark(bridgeLandmark.id, { toggleIfSame: false, forceBridgeLab: true });
+    } else {
+      state.bridgeLabActive = true;
+      syncBridgeLabVisibility();
+      setCardOpen(true);
+      cb.onBridgeLabToggle(true);
+    }
+  });
+
+  refs.hookRoamBtn.addEventListener("click", () => {
+    state.hookDismissed = true;
+    syncHookBanner();
+    showToast("可随时点击底部「虹桥」进入净空实验");
+  });
+
+  // Provenance filter pills inside landmark knowledge card
+  refs.provFilterBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.provenanceFilter = btn.dataset.prov || "all";
+      applyProvenanceFilter();
+    });
+  });
 
   // Split compare toggle & sliders & viewport ink-brush handle drag
   refs.splitToggle.addEventListener("click", () => {

@@ -659,6 +659,8 @@ export function createBridgeLab(options = {}) {
       criticalFoldDeg: metrics.criticalFoldDeg,
       safeFoldDeg: metrics.safeFoldDeg,
       airDraftM: metrics.airDraftM,
+      archMeasured,
+      boatMeasured,
     };
   }
 
