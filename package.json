@@ -11,7 +11,9 @@
     "film:audio": "python3 tools/make_soundtrack.py",
     "film:render": "node tools/render-frames.mjs 8620 out/qingming-v5-3d.mp4",
     "film:qa": "node tools/qa-collide.mjs",
-    "kit:optimize": "node tools/optimize-kit.mjs demos/bianjing3d/public/kit out/kit_opt"
+    "kit:optimize": "node tools/optimize-kit.mjs demos/bianjing3d/public/kit out/kit_opt",
+    "kit:lite": "node tools/optimize-kit.mjs demos/bianjing3d/public/kit out/kit_lite --lite",
+    "zhihu:build": "node tools/build-zhihu.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
