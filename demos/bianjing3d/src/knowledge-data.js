@@ -4,6 +4,24 @@
  * 坐标与时间轴严格对齐 demos/bianjing3d/main.js 实测三维场景。
  */
 
+export const PROVENANCE_META = {
+  original: {
+    id: "original",
+    label: "原卷实绘",
+    desc: "直接见于北京故宫博物院藏北宋张择端《清明上河图》原卷图像细节。",
+  },
+  literature: {
+    id: "literature",
+    label: "史料补绘",
+    desc: "据《东京梦华录》《宋史》等宋代文献互证补充，或在三维场景中按史料演绎补绘。",
+  },
+  debated: {
+    id: "debated",
+    label: "学界存疑",
+    desc: "学界对其图像释义、建筑定名或历史寓意尚存多说，本卷并列呈现以明考据边界。",
+  },
+};
+
 export const LANDMARKS = [
   {
     id: "countryside",
@@ -18,17 +36,21 @@ export const LANDMARKS = [
     facts: [
       {
         label: "早春运炭",
+        provenance: "original",
         text: "开卷绘疏林薄雾与五头驮炭毛驴入城，枝头新芽未盛，印证北宋汴京早春余寒尚重、民生薪炭需求殷切。",
       },
       {
         label: "清明插柳",
+        provenance: "literature",
         text: "《东京梦华录》载清明“四野如市”，返城轿顶“以杨柳杂花装簇顶上，四垂遮映”，与原卷踏青归城队伍相合。",
       },
       {
         label: "疏朗起笔",
+        provenance: "original",
         text: "全卷纵24.8、横528厘米，首段借低矮茅舍、浅水老柳铺陈静谧乡野，以疏朗开篇反衬中段虹桥街市之喧腾。",
       },
     ],
+    hiddenProvenance: "debated",
     hiddenDetail:
       "原卷右端开篇即见两名脚夫驱赶、竹筐满载墨炭的五头毛驴；据故宫博物院余辉考证，这组早春运炭队与中后段城外卸炭情节首尾呼应，在薄雾乡野间暗埋都城燃料给养与生计奔忙的伏笔。老柳枯拙少叶，亦是学界探讨画卷物候时节的关键图像证据。",
     source:
@@ -47,17 +69,21 @@ export const LANDMARKS = [
     facts: [
       {
         label: "京师命脉",
+        provenance: "literature",
         text: "《东京梦华录》记汴河西承洛口、东接泗淮，“运东南之粮，凡东南方物，自此入京城，公私仰给焉”。",
       },
       {
         label: "年漕六百万",
+        provenance: "literature",
         text: "《宋史·河渠志》载北宋汴河上供年额达六百万石，半天下财赋与山泽百货悉由此水道源源输往东京。",
       },
       {
         label: "水门夜闸",
+        provenance: "literature",
         text: "东水门外七里至西水门外共有桥十三座；水门设“铁裹窗门，遇夜如闸垂下水面”，兼顾白昼漕船通航与夜间京城防务。",
       },
     ],
+    hiddenProvenance: "debated",
     hiddenDetail:
       "细观汴河码头卸粮处，重载粮船吃水极深、空船高浮水面；力夫踩跳板弯腰扛袋，岸上管事逐一发放竹木“签筹”，每扛一包领一筹以核算工钱，留下宋代计件雇工的直观图像证物。学者余辉亦指出此处未见朝廷督粮官兵，推论或折射官漕松弛（学界亦有视作民间商运常态之说）。",
     source:
@@ -77,17 +103,21 @@ export const LANDMARKS = [
     facts: [
       {
         label: "无柱木拱",
+        provenance: "original",
         text: "全桥不设河中桥墩，以三节、五节圆木与横梁穿插别压成叠梁贯木拱，既避汴河洪峰冲刷，又留出通航净跨。",
       },
       {
         label: "飞虹源流",
+        provenance: "literature",
         text: "陈希亮筑汴水无柱飞桥（前有青州先例），朝廷诏赐缣并推广自畿邑至泗州，孟元老赞其“巨木虚架，饰以丹艧，宛如飞虹”。",
       },
       {
         label: "落桅过桥",
+        provenance: "original",
         text: "桥面铺木覆土并设朱栏表木；汴河客船高桅林立，抵桥前须及早放倒可折船桅，稍有迟误便致撞拱倾覆之祸。",
       },
     ],
+    hiddenProvenance: "original",
     hiddenDetail:
       "全卷戏剧张力在此达到顶点：东来客船未及放倒高桅，船头水手急以长篙死抵木拱、向桥上抛索呼救；同一时刻，桥顶中央文官肩舆与武官骏马迎面争道、随从互不相让，两侧占道摊铺更将桥面挤窄近半。桥下船桅迫拱与桥上文武顶牛同框，暗藏市政失序之忧。",
     source:
@@ -106,17 +136,21 @@ export const LANDMARKS = [
     facts: [
       {
         label: "过梁城门",
+        provenance: "debated",
         text: "画中城墙夯土版筑，门洞为唐宋排叉柱木过梁平顶，上起单檐庑殿顶城楼；此门未设瓮城，学者多考为里城门或艺术简省。",
       },
       {
         label: "西域驼商",
+        provenance: "original",
         text: "双峰驼队满载大宗货包缓步出关，印证北宋虽受西北政权阻隔，仍借秦凤、熙河路与榷场维系西域陆上商脉。",
       },
       {
         label: "城防松弛",
+        provenance: "debated",
         text: "城楼高悬更鼓却无瞭望哨卒，门洞内外亦不见披甲守军盘查；学者余辉等认为此景折射徽宗朝城防松弛，暗寓盛世危言。",
       },
     ],
+    hiddenProvenance: "debated",
     hiddenDetail:
       "细察原卷城门内外，可见“重税轻防”的鲜明反差：城墙根部夯土裸露、水土侵蚀而失修，异域驼队穿门而过竟无持械禁军查验，门内递铺前兵卒反倒靠墙坐卧懈怠；紧邻城门内侧的税务所却在严检车货征税。学者余辉等指出，这一松一紧折射出北宋末年城防废弛之忧。",
     source:
@@ -135,17 +169,21 @@ export const LANDMARKS = [
     facts: [
       {
         label: "宋称说话",
+        provenance: "literature",
         text: "北宋“说话”已有霍四究说《三分》、尹常卖《五代史》等名家；南宋《都城纪胜》始明确将说话分为小说、讲史等四家。",
       },
       {
         label: "瓦舍勾栏",
+        provenance: "literature",
         text: "《东京梦华录》载桑家瓦子、中瓦、里瓦有大小勾栏五十余座，大棚可容数千人，“不以风雨寒暑，诸棚看人，日日如是”。",
       },
       {
         label: "街头围听",
+        provenance: "literature",
         text: "除瓦肆固定勾栏外，街巷河岸亦常见竖招搭台的露天演艺（今俗称“撂地”），士子、商贾、挑夫、僧侣与妇孺混立共听。",
       },
     ],
+    hiddenProvenance: "debated",
     hiddenDetail:
       "原卷实无写有“说书”二字的旗幡：卷尾“解”字门楼下虽有众人围听，但学者考辨听者皆为年轻儒生，更近科举前“解命”卜肆（亦有解库、官廨诸说）。本场景“河岸说书”系据《东京梦华录·京瓦伎艺》补绘的风俗演绎，刻意以三教九流混杂围合还原真实“说话”听众生态。",
     source:
@@ -164,17 +202,21 @@ export const LANDMARKS = [
     facts: [
       {
         label: "七十二正店",
+        provenance: "literature",
         text: "北宋行榷酒制，《东京梦华录》载京师获特许自酿批发的大酒楼称“正店”共七十二户，无自酿权、向正店酤买零售者称“脚店”。",
       },
       {
         label: "彩楼欢门",
+        provenance: "original",
         text: "京师酒楼门首皆以竹木彩帛缚扎“彩楼欢门”招徕酒客；原卷孙羊正店兼悬“香醪”灯幌，展现北宋成熟的自酿名酒招牌体系。",
       },
       {
         label: "太丞医铺",
+        provenance: "original",
         text: "《宋史》载太医局设“丞”（《元祐官品令》列从七品）；“赵太丞家”挂牌坐堂，集香丸、大理中丸均载于北宋《和剂局方》。",
       },
     ],
+    hiddenProvenance: "debated",
     hiddenDetail:
       "原卷城内酒肆林立，卷尾“赵太丞家”高悬“治酒所伤真方集香丸”与“大理中丸医肠胃冷”招牌，学者余辉等解读为借医讽政的“问病”曲谏。原卷孙羊正店与赵太丞家分处城内街市中段与卷尾，其间相隔十字街口与诸多铺肆；本场景将其压缩并置，一镜呈显北宋酒肆繁华与市井医药民生。",
     source:
