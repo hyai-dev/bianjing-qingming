@@ -420,7 +420,6 @@ export function createMobileControls({
 
   function onStickPointerEnd(e) {
     if (e.pointerId !== stickPointerId) return;
-    e.stopPropagation();
     try {
       if (dom?.stickZone.hasPointerCapture?.(e.pointerId)) {
         dom.stickZone.releasePointerCapture(e.pointerId);
@@ -519,6 +518,7 @@ export function createMobileControls({
   }
 
   function onWindowPointerEnd(e) {
+    if (e.pointerId === stickPointerId) onStickPointerEnd(e);
     if (!canvasTouches.has(e.pointerId)) return;
     const wasPinch = canvasTouches.size >= 2;
     canvasTouches.delete(e.pointerId);
@@ -584,8 +584,8 @@ export function createMobileControls({
 
   if (typeof window !== "undefined") {
     window.addEventListener("pointermove", onWindowPointerMove);
-    window.addEventListener("pointerup", onWindowPointerEnd);
-    window.addEventListener("pointercancel", onWindowPointerEnd);
+    window.addEventListener("pointerup", onWindowPointerEnd, true);
+    window.addEventListener("pointercancel", onWindowPointerEnd, true);
     window.addEventListener("blur", resetAllInputs);
     window.addEventListener("orientationchange", resetAllInputs);
   }
@@ -675,8 +675,8 @@ export function createMobileControls({
 
     if (typeof window !== "undefined") {
       window.removeEventListener("pointermove", onWindowPointerMove);
-      window.removeEventListener("pointerup", onWindowPointerEnd);
-      window.removeEventListener("pointercancel", onWindowPointerEnd);
+      window.removeEventListener("pointerup", onWindowPointerEnd, true);
+      window.removeEventListener("pointercancel", onWindowPointerEnd, true);
       window.removeEventListener("blur", resetAllInputs);
       window.removeEventListener("orientationchange", resetAllInputs);
     }

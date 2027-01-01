@@ -16,6 +16,8 @@ const TIGHT_MARGIN_CM = 40;
 const REPLAY_TOUR_TIME = 45.0;
 const REPLAY_START_X = 16.0;
 const REPLAY_PASS_END_X = -11.0;
+const BRAKE_TIME = 2.7;
+const STOP_TIME = 3.2;
 const REPLAY_COLLISION_DURATION = 5.4;
 const REPLAY_PASS_DURATION = 6.2;
 const HERO_S = 1.0;
@@ -29,8 +31,9 @@ const FALLBACK_MAST_TOP_Y = 9.0772;
 const FALLBACK_MAST_APEX_X = -1.825;
 const FALLBACK_MAST_APEX_Z = -0.076;
 const FALLBACK_ARCH_CROWN_Y = 6.0673;
-const FALLBACK_ARCH_RIB_Y = 4.6885;
-const FALLBACK_ARCH_RIB_X = 2.2;
+const FALLBACK_ARCH_RIB_Y = 4.6800;
+const FALLBACK_ARCH_RIB_X = -2.2;
+const FALLBACK_ARCH_RIB_Z = 0.25;
 
 // Sampling grid covering the bridge span width and boat hull envelope.
 const PROFILE_XS = [-2.5, -2.2, -1.8, -1.5, -1.2, -0.8, -0.5, -0.2, 0.0, 0.2, 0.5, 0.8, 1.2, 1.5, 1.8, 2.2, 2.5];
@@ -43,7 +46,6 @@ const PROFILE_Z_STEP = 0.25;
 const COL_SAFE = 0x2ea062;
 const COL_TIGHT = 0xe8a428;
 const COL_COLLISION = 0xf02b1a;
-const COL_INK = 0x261d14;
 const COL_GOLD = 0xdcb45c;
 const COL_WATER = 0x6ea09e;
 
@@ -82,6 +84,33 @@ function readBoatPosX(boatWorldPos) {
   return null;
 }
 
+// Only the readout rounds. Keep sub-centimetre signs and the 40 cm boundary visible.
+function formatClearance(meters) {
+  const cm = meters * 100;
+  if (!cm) return "0 cm";
+  const sign = cm < 0 ? "-" : "+";
+  const abs = Math.abs(cm);
+  if (abs < 0.05) return sign + Number(abs.toPrecision(1)) + " cm";
+  if (abs < 1) return sign + abs.toFixed(1) + " cm";
+  if (cm < TIGHT_MARGIN_CM && Math.round(cm) === TIGHT_MARGIN_CM) {
+    return sign + (Math.floor(cm * 10) / 10).toFixed(1) + " cm";
+  }
+  return sign + Math.round(abs) + " cm";
+}
+
+export function evaluatePassage(metrics, collision = {}) {
+  const clearanceM = metrics.archRibY - metrics.mastTipY;
+  const status = collision.collides || clearanceM < 0 ? "collision"
+    : clearanceM < TIGHT_MARGIN_CM / 100 ? "tight" : "safe";
+  return {
+    clearanceM,
+    clearanceCm: Math.round(clearanceM * 100) || 0,
+    clearanceDisplay: formatClearance(clearanceM),
+    status,
+    statusLabel: { collision: "桅杆撞拱", tight: "惊险贴拱", safe: "安全通行" }[status],
+  };
+}
+
 export function createBridgeLab(options = {}) {
   const {
     THREE,
@@ -105,6 +134,8 @@ export function createBridgeLab(options = {}) {
   let archCrownY = FALLBACK_ARCH_CROWN_Y;
   let archRibY = FALLBACK_ARCH_RIB_Y;
   let archRibAtX = FALLBACK_ARCH_RIB_X;
+  let archRibAtZ = FALLBACK_ARCH_RIB_Z;
+  let minUnderY = -Infinity;
   let underGrid = null; // Array[PROFILE_XS.length][PROFILE_ZS.length]
 
   let boatKeel = FALLBACK_KEEL;
@@ -117,14 +148,9 @@ export function createBridgeLab(options = {}) {
   const stallCache = new Map();
 
   // Replay animation state
-  let replayActive = false;
-  let replayElapsed = 0;
-  let replayDuration = REPLAY_COLLISION_DURATION;
-  let replayWillPass = false;
-  let replayStopX = 4.5;
-  let holdFinalX = null;
-  let lastPitchRad = 0;
+  let replayElapsed = null; // null = no replay, elapsed >= duration = hold final pose
   let animClock = 0;
+  let lastBoatX = REPLAY_START_X;
 
   // Scratch objects reused across init/update to avoid allocations.
   const _rayOrigin = THREE ? new THREE.Vector3() : null;
@@ -157,12 +183,13 @@ export function createBridgeLab(options = {}) {
 
     // Exact center soffit raycast at x = 0, z = 0.
     const centerHitY = castArchUp(meshes, 0, 0);
-    if (Number.isFinite(centerHitY)) archCrownY = centerHitY;
+    if (!Number.isFinite(centerHitY)) return false;
 
     // Build underside height grid covering the boat envelope and wooden arch ribs.
     const grid = [];
     let minRibY = Infinity;
     let minRibX = 0;
+    let minRibZ = 0;
 
     for (let xi = 0; xi < PROFILE_XS.length; xi++) {
       const x = PROFILE_XS[xi];
@@ -175,6 +202,7 @@ export function createBridgeLab(options = {}) {
         if (Math.abs(z) <= 0.25 && y < minRibY) {
           minRibY = y;
           minRibX = x;
+          minRibZ = z;
         }
       }
       grid.push(row);
@@ -186,14 +214,18 @@ export function createBridgeLab(options = {}) {
       if (y < minRibY) {
         minRibY = y;
         minRibX = Number(x.toFixed(2));
+        minRibZ = 0;
       }
     }
 
-    if (!Number.isFinite(centerHitY) && !Number.isFinite(minRibY)) return false;
+    if (!Number.isFinite(minRibY)) return false;
 
     underGrid = grid;
-    archRibY = Number.isFinite(minRibY) ? minRibY : archCrownY;
-    archRibAtX = Number.isFinite(minRibX) ? minRibX : 0;
+    minUnderY = Math.min(...grid.map(row => Math.min(...row)));
+    archCrownY = centerHitY;
+    archRibY = minRibY;
+    archRibAtX = minRibX;
+    archRibAtZ = minRibZ;
     archMeasured = true;
     stallCache.clear();
     return true;
@@ -243,14 +275,14 @@ export function createBridgeLab(options = {}) {
     // Hinge sits right above the deck cabin roof ridge (~4.20 m on the 9.077 m boat).
     mastHingeY = clamp(maxY * 0.4627, Math.min(0.5, maxY * 0.5), Math.min(4.2, maxY * 0.9), FALLBACK_MAST_TOP_Y * 0.4627);
     boatVertices = new Float32Array(sampled);
-    boatMeasured = true;
+    boatMeasured = Number.isFinite(asset.keel);
     stallCache.clear();
-    return true;
+    return boatMeasured;
   }
 
   function ensureMeasurements() {
     if (!archMeasured) measureBridge();
-    if (!boatMeasured) measureBoat();
+    if (!boatMeasured && (!boatVertices || Number.isFinite(getBoatAsset()?.keel))) measureBoat();
   }
 
   function computeMetrics(dw, foldDeg) {
@@ -259,15 +291,13 @@ export function createBridgeLab(options = {}) {
     const rad = (foldDeg * Math.PI) / 180;
     const mastAboveHinge = Math.max(0, mastTopY - mastHingeY);
     const mastTipY = boatBaseY + mastHingeY + mastAboveHinge * Math.cos(rad);
-    const archClearanceY = archRibY;
-    const clearanceM = archClearanceY - mastTipY;
-    const clearanceCm = Math.round(clearanceM * 100);
+    const mastTipX = mastApexX + mastAboveHinge * Math.sin(rad);
     const crownClearanceCm = Math.round((archCrownY - mastTipY) * 100);
     const airDraftM = mastTipY - waterLevelY;
 
     const foldForClearance = (targetClearanceM) => {
       if (mastAboveHinge <= 1e-4) return 0;
-      const ratio = clamp((archClearanceY - targetClearanceM - boatBaseY - mastHingeY) / mastAboveHinge, -1, 1, 1);
+      const ratio = clamp((archRibY - targetClearanceM - boatBaseY - mastHingeY) / mastAboveHinge, -1, 1, 1);
       const deg = (Math.acos(ratio) * 180) / Math.PI;
       return Math.round(clamp(deg, 0, 90, 0) * 10) / 10;
     };
@@ -275,135 +305,83 @@ export function createBridgeLab(options = {}) {
     const criticalFoldDeg = foldForClearance(0);
     const safeFoldDeg = foldForClearance(TIGHT_MARGIN_CM / 100);
 
-    let status = "safe";
-    let statusLabel = "安全通行";
-    let explanation = "";
-
-    if (clearanceCm < 0) {
-      status = "collision";
-      statusLabel = "桅杆撞拱";
-      explanation = `控高木肋底 ${archClearanceY.toFixed(2)} m（中轴板底 ${archCrownY.toFixed(2)} m），桅顶仍高出 ${Math.abs(clearanceCm)} cm；须至少落桅至 ${criticalFoldDeg.toFixed(1)}° 方可避免撞拱。`;
-    } else if (clearanceCm < TIGHT_MARGIN_CM) {
-      status = "tight";
-      statusLabel = "惊险贴拱";
-      explanation = `距控高木肋仅余 ${clearanceCm} cm（中轴余 ${crownClearanceCm} cm），波涌颠簸即有擦拱之虞；落桅至 ${safeFoldDeg.toFixed(1)}° 可达安全余量。`;
-    } else {
-      status = "safe";
-      statusLabel = "安全通行";
-      explanation = `桅顶低于控高木肋 ${clearanceCm} cm（水面以上船高 ${airDraftM.toFixed(2)} m），漕船可平稳穿虹桥而过。`;
-    }
-
     return {
-      waterLevelY,
-      boatBaseY,
-      mastTipY,
-      mastScaleY: Math.cos(rad),
-      archClearanceY,
-      clearanceM,
-      clearanceCm,
-      crownClearanceCm,
-      criticalFoldDeg,
-      safeFoldDeg,
-      airDraftM,
-      status,
-      statusLabel,
-      explanation,
+      waterLevelY, boatBaseY, mastTipX, mastTipY, mastScaleY: Math.cos(rad),
+      archRibY, archClearanceY: archRibY, crownClearanceCm,
+      crownClearanceDisplay: formatClearance(archCrownY - mastTipY),
+      criticalFoldDeg, safeFoldDeg, airDraftM,
     };
   }
 
-  function computeCollision(dw, foldDeg) {
-    const key = `${Math.round(dw * 100)}:${Math.round(foldDeg * 2)}`;
-    const cached = stallCache.get(key);
-    if (cached) return cached;
-
-    const metrics = computeMetrics(dw, foldDeg);
-    const rad = (foldDeg * Math.PI) / 180;
-    const result = { stallX: null, hit: null };
-
-    // Fast path: if governing arch rib is cleared by apex and we lack mesh vertices, report pass.
-    if (!boatVertices || !underGrid) {
-      if (metrics.clearanceCm < 0) {
-        const roughStop = clamp(archRibAtX - mastApexX * HERO_S + STALL_SAFETY_OFFSET + 0.5, -2, 16, 4.5);
-        result.stallX = Number(roughStop.toFixed(2));
-        result.hit = {
-          x: archRibAtX,
-          y: Math.min(metrics.mastTipY, archRibY),
-          z: mastApexZ * HERO_S,
-        };
-      }
-    } else {
-      const y0 = metrics.boatBaseY;
-      const n = boatVertices.length;
-      const maxXIdx = PROFILE_XS.length - 1;
-      const maxZIdx = PROFILE_ZS.length - 1;
-      const sinT = Math.sin(rad);
-      const cosT = Math.cos(rad);
-      const hasFold = foldDeg > 0.01;
-
-      const testBoatAtX = (xc) => {
-        for (let i = 0; i < n; i += 3) {
-          const vx = boatVertices[i];
-          const vy = boatVertices[i + 1];
-          const vz = boatVertices[i + 2];
-
-          let lx = vx;
-          let ly = vy;
-          if (hasFold && vy > mastHingeY - HINGE_BLEND) {
-            const h = Math.max(0, vy - mastHingeY);
-            const blend = smoothstep(mastHingeY - HINGE_BLEND, mastHingeY + HINGE_BLEND, vy);
-            const effSin = blend >= 0.999 ? sinT : Math.sin(rad * blend);
-            const effCos = blend >= 0.999 ? cosT : Math.cos(rad * blend);
-            lx = vx + h * effSin;
-            ly = vy > mastHingeY ? mastHingeY + h * effCos : vy;
-          }
-
-          const wx = xc + lx * HERO_S;
-          if (wx < -2.7 || wx > 2.7) continue;
-          const wz = vz * HERO_S;
-          if (wz < -2.6 || wz > 2.6) continue;
-          const wy = y0 + ly * HERO_S;
-
-          const xi = nearestIndex(PROFILE_XS, wx);
-          const zi = clamp(Math.round((wz - PROFILE_Z_MIN) / PROFILE_Z_STEP), 0, maxZIdx, 0);
-          const soffitY = underGrid[Math.min(maxXIdx, xi)][zi];
-
-          // Match governing clearance comparison directly against raycasted arch soffit.
-          if (wy > soffitY) {
-            return { x: wx, y: Math.min(wy, soffitY), z: wz };
-          }
-        }
-        return null;
-      };
-
-      // Step east -> west; also catch the apex crossing archRibAtX when clearanceCm < 0.
-      let firstHit = null;
-      let hitXc = null;
-      for (let xc = REPLAY_START_X; xc >= -8.0; xc -= 0.1) {
-        const hit = testBoatAtX(xc);
-        if (hit) {
-          firstHit = hit;
-          hitXc = xc;
-          break;
-        }
-      }
-
-      if (firstHit !== null && hitXc !== null) {
-        result.stallX = Number((hitXc + STALL_SAFETY_OFFSET).toFixed(2));
-        result.hit = firstHit;
-      } else if (metrics.clearanceCm < 0) {
-        // Fallback ensures collision state always has a finite halt coordinate.
-        const apexOffset = mastApexX * HERO_S + Math.max(0, mastTopY - mastHingeY) * Math.sin(rad) * HERO_S;
-        result.stallX = Number(clamp(archRibAtX - apexOffset + STALL_SAFETY_OFFSET, -2, 16, 4.5).toFixed(2));
-        result.hit = { x: archRibAtX, y: archRibY, z: mastApexZ * HERO_S };
+  // Fold once per vertex. Reject points below every sampled soffit before sweeping
+  // the same 0.1 m boat stations east to west, preserving vertex order at ties.
+  function computeCollision(metrics, foldDeg) {
+    const candidates = [];
+    if (boatVertices && underGrid) {
+      const rad = foldDeg * Math.PI / 180;
+      const sinT = Math.sin(rad), cosT = Math.cos(rad);
+      for (let i = 0; i < boatVertices.length; i += 3) {
+        const vx = boatVertices[i], vy = boatVertices[i + 1], z = boatVertices[i + 2] * HERO_S;
+        if (Math.abs(z) > 2.6 || metrics.boatBaseY + vy * HERO_S <= minUnderY) continue;
+        const h = Math.max(0, vy - mastHingeY);
+        const blend = smoothstep(mastHingeY - HINGE_BLEND, mastHingeY + HINGE_BLEND, vy);
+        const x = (vx + h * (blend === 1 ? sinT : Math.sin(rad * blend))) * HERO_S;
+        const y = metrics.boatBaseY + (vy - h * (1 - (blend === 1 ? cosT : Math.cos(rad * blend)))) * HERO_S;
+        if (y <= minUnderY) continue;
+        const zi = clamp(Math.round((z - PROFILE_Z_MIN) / PROFILE_Z_STEP), 0, PROFILE_ZS.length - 1);
+        candidates.push({ x, y, z, zi });
       }
     }
-
-    if (stallCache.size >= MAX_CACHE_ENTRIES) {
-      const oldest = stallCache.keys().next().value;
-      if (oldest !== undefined) stallCache.delete(oldest);
+    for (let step = 0; candidates.length && step <= (REPLAY_START_X + 8) * 10; step++) {
+      const xc = REPLAY_START_X - step / 10;
+      for (const p of candidates) {
+        const x = xc + p.x;
+        if (Math.abs(x) > 2.7) continue;
+        const y = underGrid[nearestIndex(PROFILE_XS, x)][p.zi];
+        if (p.y > y) {
+          return { collides: true, hit: { x, y, z: p.z }, stallX: Number((xc + STALL_SAFETY_OFFSET).toFixed(2)) };
+        }
+      }
     }
+    return { collides: false, hit: null, stallX: null };
+  }
+
+  function passage(dw = deltaWater, deg = mastFoldDeg) {
+    // Never quantize the cache key: even a millimetre can change the verdict.
+    const key = dw + ":" + deg;
+    if (stallCache.has(key)) return stallCache.get(key);
+    const metrics = computeMetrics(dw, deg);
+    const collision = computeCollision(metrics, deg);
+    Object.assign(metrics, evaluatePassage(metrics, collision));
+    if (metrics.status === "collision" && !collision.hit) {
+      // The refined rib can lie between grid samples. Its limiting point still governs.
+      collision.hit = { x: archRibAtX, y: archRibY, z: archRibAtZ };
+      collision.stallX = archRibAtX - metrics.mastTipX + STALL_SAFETY_OFFSET;
+    }
+    const result = { metrics, collision };
+    if (stallCache.size >= MAX_CACHE_ENTRIES) stallCache.delete(stallCache.keys().next().value);
     stallCache.set(key, result);
     return result;
+  }
+
+  // Search in integer degrees without moving the sliders or disturbing a replay.
+  function solveChallenge({ deltaWater: water = deltaWater, targetClearanceCm = 0 } = {}) {
+    ensureMeasurements();
+    const dw = clamp(water, DELTA_WATER_MIN, DELTA_WATER_MAX, deltaWater);
+    const target = Math.max(0, toFinite(targetClearanceCm, 0)) / 100;
+    for (let deg = MAST_FOLD_MIN; deg <= MAST_FOLD_MAX; deg++) {
+      const m = computeMetrics(dw, deg);
+      if (m.archRibY - m.mastTipY < target) continue;
+      const { metrics } = passage(dw, deg);
+      if (metrics.status !== "collision" && metrics.clearanceM >= target) {
+        return { deltaWater: dw, mastFoldDeg: deg, ...metrics, measurementSource: measurementSource() };
+      }
+    }
+    return null;
+  }
+
+  function measurementSource() {
+    return archMeasured && boatMeasured ? "measured" : "fallback";
   }
 
   function statusColor(status) {
@@ -412,255 +390,239 @@ export function createBridgeLab(options = {}) {
     return COL_SAFE;
   }
 
-  function disposeObject(obj) {
-    if (!obj) return;
-    if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
-    if (obj.material) {
-      if (Array.isArray(obj.material)) {
-        obj.material.forEach((m) => { if (m && typeof m.dispose === "function") m.dispose(); });
-      } else if (typeof obj.material.dispose === "function") {
-        obj.material.dispose();
-      }
-    }
+  // Canvas sprites stay readable along the sightline, independently of the old HUD.
+  function gaugeLabel(color, anchor) {
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 160;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map, fog: false, depthTest: false, depthWrite: false, sizeAttenuation: false,
+    }));
+    sprite.scale.set(0.184, 0.0575, 1);
+    sprite.center.set(anchor, 0.5);
+    sprite.renderOrder = 9;
+    sprite.userData.setText = (name, value) => {
+      if (sprite.name === name + value) return;
+      sprite.name = name + value;
+      ctx.clearRect(0, 0, 512, 160);
+      ctx.fillStyle = "rgba(39,29,19,.91)";
+      ctx.fillRect(0, 0, 512, 160);
+      ctx.fillStyle = color;
+      ctx.fillRect(anchor === 0 ? 0 : 502, 0, 10, 160);
+      ctx.textAlign = "center";
+      ctx.font = 'bold 46px "Songti SC", serif';
+      ctx.fillText(name, 256, 57);
+      ctx.font = 'bold 74px serif';
+      ctx.fillText(value, 256, 136);
+      map.needsUpdate = true;
+    };
+    return sprite;
   }
 
   function buildGauge() {
     if (gauge || !THREE || !scene) return;
-
     const group = new THREE.Group();
     group.name = "bridgeLabGauge";
     group.visible = false;
-
-    const makeBasicMat = (color, opacity = 1, extra = {}) =>
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: opacity < 1,
-        opacity,
-        fog: false,
-        depthWrite: false,
-        ...extra,
-      });
-
-    // Subtle full-span ink datum rod from water level up past arch soffit.
-    const datumRod = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.018, 0.018, 1, 8),
-      makeBasicMat(COL_INK, 0.42)
-    );
-    datumRod.name = "bridgeLabDatumRod";
-
-    // Main vertical clearance bar between mast tip height and governing arch soffit.
-    const clearanceBar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.052, 0.052, 1, 12),
-      makeBasicMat(COL_COLLISION, 0.92)
-    );
-    clearanceBar.name = "bridgeLabClearanceBar";
-
-    // Gold horizontal bracket connecting the gauge rod to the lowest wooden rib soffit.
-    const archCap = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 0.065, 0.28),
-      makeBasicMat(COL_GOLD, 0.95)
-    );
-    archCap.name = "bridgeLabArchCap";
-
-    // Small gold marker showing exact x=0, z=0 soffit when it differs from governing rib.
-    const crownTick = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.05, 0.42),
-      makeBasicMat(COL_GOLD, 0.72)
-    );
-    crownTick.name = "bridgeLabCrownTick";
-
-    // Mast tip horizontal cap + halo ring.
-    const mastCap = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.055, 0.24),
-      makeBasicMat(COL_COLLISION, 0.95)
-    );
-    mastCap.name = "bridgeLabMastCap";
-
-    const mastRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.18, 0.27, 28),
-      makeBasicMat(COL_COLLISION, 0.85, { side: THREE.DoubleSide })
-    );
-    mastRing.name = "bridgeLabMastRing";
-
-    // Cinnabar warning ring shown right at the measured impact point on collision.
-    const hitRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.28, 0.46, 32),
-      makeBasicMat(COL_COLLISION, 0.88, { side: THREE.DoubleSide })
-    );
-    hitRing.name = "bridgeLabHitRing";
-
-    // Translucent water-plane datum ribbon under the arch span + thin gold rim.
-    const waterRibbonGeo = new THREE.PlaneGeometry(7.2, 8.8);
-    waterRibbonGeo.rotateX(-Math.PI / 2);
-    const waterRibbon = new THREE.Mesh(
-      waterRibbonGeo,
-      makeBasicMat(COL_WATER, 0.16, { side: THREE.DoubleSide })
-    );
-    waterRibbon.name = "bridgeLabWaterRibbon";
-
-    const borderPoints = [
-      new THREE.Vector3(-3.6, 0, -4.4),
-      new THREE.Vector3(3.6, 0, -4.4),
-      new THREE.Vector3(3.6, 0, 4.4),
-      new THREE.Vector3(-3.6, 0, 4.4),
-    ];
-    const waterBorder = new THREE.LineLoop(
-      new THREE.BufferGeometry().setFromPoints(borderPoints),
-      new THREE.LineBasicMaterial({ color: COL_GOLD, transparent: true, opacity: 0.65, fog: false, depthWrite: false })
-    );
-    waterBorder.name = "bridgeLabWaterBorder";
-
-    const objects = [datumRod, clearanceBar, archCap, crownTick, mastCap, mastRing, hitRing, waterRibbon, waterBorder];
-    for (let i = 0; i < objects.length; i++) {
-      objects[i].castShadow = false;
-      objects[i].receiveShadow = false;
-      objects[i].renderOrder = 2;
-      group.add(objects[i]);
+    const overlay = { transparent: true, depthWrite: false, depthTest: false, fog: false };
+    function add(obj, name, order = 3) {
+      obj.name = "bridgeLab" + name;
+      obj.renderOrder = order;
+      group.add(obj);
+      return obj;
     }
-
+    function mesh(geometry, color, opacity, name, extra) {
+      return add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        ...overlay, color, opacity, ...extra,
+      })), name);
+    }
+    function ruler(name, color, labelColor, anchor) {
+      const rod = mesh(new THREE.CylinderGeometry(0.013, 0.013, 1, 8), color, 0.58, name + "Rod");
+      const bar = mesh(new THREE.CylinderGeometry(0.046, 0.046, 1, 12), color, 0.96, name + "Bar");
+      const cap = mesh(new THREE.BoxGeometry(0.46, 0.045, 0.26), color, 1, name + "Tick");
+      const link = add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(), new THREE.Vector3(),
+      ]), new THREE.LineBasicMaterial({ ...overlay, color, opacity: 0.7 })), name + "Link");
+      link.frustumCulled = false;
+      const label = gaugeLabel(labelColor, anchor);
+      if (label) group.add(label);
+      return { rod, bar, cap, link, label };
+    }
+    const crown = ruler("Crown", COL_GOLD, "#ffe2a1", 1);
+    const rib = ruler("Rib", COL_COLLISION, "#ff8264", 0);
+    const mastRing = mesh(new THREE.RingGeometry(0.17, 0.245, 36), COL_GOLD, 0.96, "MastRing", { side: THREE.DoubleSide });
+    const hitRing = mesh(new THREE.RingGeometry(0.32, 0.425, 44), COL_COLLISION, 0.92, "HitRing", { side: THREE.DoubleSide });
+    mastRing.rotation.y = hitRing.rotation.y = -0.86;
+    mastRing.renderOrder = hitRing.renderOrder = 6;
+    const arcGeo = new THREE.BufferGeometry();
+    arcGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(61 * 3), 3));
+    arcGeo.setAttribute("lineDistance", new THREE.BufferAttribute(new Float32Array(61), 1));
+    const arc = add(new THREE.Line(arcGeo, new THREE.LineDashedMaterial({
+      ...overlay, color: COL_GOLD, opacity: 0.95, dashSize: 0.155, gapSize: 0.105,
+    })), "MastArc", 5);
+    arc.frustumCulled = false;
+    const waterRibbon = mesh(new THREE.PlaneGeometry(7.2, 8.8).rotateX(-Math.PI / 2),
+      COL_WATER, 0.16, "WaterRibbon", { side: THREE.DoubleSide, depthTest: true });
+    const waterBorder = add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-3.6, 0, -4.4), new THREE.Vector3(3.6, 0, -4.4),
+      new THREE.Vector3(3.6, 0, 4.4), new THREE.Vector3(-3.6, 0, 4.4),
+    ]), new THREE.LineBasicMaterial({ ...overlay, depthTest: true, color: COL_GOLD, opacity: 0.65 })), "WaterBorder", 2);
     scene.add(group);
-    gauge = {
-      group,
-      datumRod,
-      clearanceBar,
-      archCap,
-      crownTick,
-      mastCap,
-      mastRing,
-      hitRing,
-      waterRibbon,
-      waterBorder,
-      objects,
-    };
+    gauge = { group, crown, rib, mastRing, hitRing, arc, waterRibbon, waterBorder };
   }
 
-  function updateGaugeVisual(metrics, collision) {
+  function updateGaugeVisual(metrics, collision, pose) {
     if (!gauge) return;
     gauge.group.visible = active && !disposed;
     if (!gauge.group.visible) return;
 
-    const col = statusColor(metrics.status);
-    const gaugeX = archRibAtX + 0.58; // Just east of arch timber so gauge is never occluded.
-    const gaugeZ = -0.05;
-    const archY = metrics.archClearanceY;
-    const tipY = metrics.mastTipY;
-    const waterY = metrics.waterLevelY;
+    // Follow the rendered boat transform, including the transient bow pitch.
+    // The two static clearance readings always use the level hull, as does the solver.
+    const boatX = pose.boatXOverride ?? lastBoatX;
+    const c = Math.cos(pose.boatPitchRad), s = Math.sin(pose.boatPitchRad);
+    const tipHeight = metrics.mastTipY - metrics.boatBaseY;
+    const tx = boatX + metrics.mastTipX * c - tipHeight * s;
+    const ty = metrics.boatBaseY + metrics.mastTipX * s + tipHeight * c;
+    const tip = gauge.mastRing.position.set(tx, ty, mastApexZ);
+    gauge.mastRing.material.color.setHex(statusColor(metrics.status));
+    gauge.mastRing.scale.setScalar(1 + 0.09 * Math.sin(animClock * 6));
 
-    // Datum rod spans water level to slightly above the higher of arch or mast tip.
-    const rodTop = Math.max(archY, tipY) + 0.55;
-    const rodHeight = Math.max(0.2, rodTop - waterY);
-    gauge.datumRod.position.set(gaugeX, waterY + rodHeight * 0.5, gaugeZ);
-    gauge.datumRod.scale.set(1, rodHeight, 1);
-
-    // Clearance bar occupies exact interval between arch soffit and mast tip.
-    const barHeight = Math.max(0.06, Math.abs(archY - tipY));
-    gauge.clearanceBar.position.set(gaugeX, (archY + tipY) * 0.5, gaugeZ);
-    gauge.clearanceBar.scale.set(1, barHeight, 1);
-    gauge.clearanceBar.material.color.setHex(col);
-
-    // Arch soffit bracket reaches cleanly from gaugeX inward to archRibAtX.
-    const capWidth = Math.max(0.45, Math.abs(gaugeX - archRibAtX) + 0.35);
-    gauge.archCap.position.set((gaugeX + archRibAtX) * 0.5, archY, gaugeZ);
-    gauge.archCap.scale.set(capWidth, 1, 1);
-
-    // Show center (x=0, z=0) soffit tick whenever distinct from governing rib.
-    const showCrown = Math.abs(archCrownY - archY) > 0.15;
-    gauge.crownTick.visible = showCrown;
-    if (showCrown) gauge.crownTick.position.set(0, archCrownY, 0);
-
-    // Mast tip cap & breathing halo ring.
-    const pulse = metrics.status === "collision" || replayActive
-      ? 1 + 0.16 * Math.sin(animClock * 6.0)
-      : 1 + 0.04 * Math.sin(animClock * 2.4);
-    gauge.mastCap.position.set(gaugeX, tipY, gaugeZ);
-    gauge.mastCap.material.color.setHex(col);
-
-    gauge.mastRing.position.set(gaugeX, tipY, gaugeZ);
-    gauge.mastRing.scale.set(pulse, pulse, 1);
-    gauge.mastRing.material.color.setHex(col);
-
-    // Impact ring highlights measured contact point only when colliding.
-    const isCollision = metrics.status === "collision";
-    gauge.hitRing.visible = isCollision;
-    if (isCollision) {
-      const hx = collision && collision.hit ? collision.hit.x : archRibAtX;
-      const hy = collision && collision.hit ? collision.hit.y : Math.min(archY, tipY);
-      const hz = collision && collision.hit ? collision.hit.z : 0;
-      const hitPulse = 1 + 0.22 * (0.5 + 0.5 * Math.sin(animClock * 7.0));
-      gauge.hitRing.position.set(hx, hy, hz - 0.12);
-      gauge.hitRing.scale.set(hitPulse, hitPulse, 1);
+    const { position, lineDistance } = gauge.arc.geometry.attributes;
+    const radius = mastTopY - mastHingeY;
+    // At 0° preview the full travel. Once lowered, end the trail exactly at the tip.
+    const sweep = (mastFoldDeg || MAST_FOLD_MAX) * Math.PI / 180;
+    for (let i = 0; i < position.count; i++) {
+      const a = sweep * i / (position.count - 1);
+      const x = mastApexX + radius * Math.sin(a), y = mastHingeY + radius * Math.cos(a);
+      position.setXYZ(i, boatX + x * c - y * s, metrics.boatBaseY + x * s + y * c, mastApexZ);
+      lineDistance.setX(i, radius * a);
     }
+    position.needsUpdate = lineDistance.needsUpdate = true;
 
-    // Water datum ribbon moves strictly with deltaWater.
-    gauge.waterRibbon.position.set(0, waterY + 0.03, 0);
-    gauge.waterBorder.position.set(0, waterY + 0.05, 0);
+    function drawRuler(r, name, x, y, z, display) {
+      const top = Math.max(y, metrics.mastTipY);
+      r.rod.position.set(x, (metrics.waterLevelY + top) / 2, z);
+      r.rod.scale.y = top - metrics.waterLevelY;
+      r.bar.position.set(x, (y + metrics.mastTipY) / 2, z);
+      r.bar.scale.y = Math.max(0.012, Math.abs(y - metrics.mastTipY));
+      r.cap.position.set(x, y, z);
+      const points = r.link.geometry.attributes.position;
+      points.setXYZ(0, x, metrics.mastTipY, z);
+      points.setXYZ(1, tip.x, tip.y, tip.z);
+      points.needsUpdate = true;
+      if (r.label) {
+        r.label.position.copy(r.cap.position);
+        r.label.userData.setText(name + " " + y.toFixed(2) + " m", display);
+      }
+    }
+    const prefix = measurementSource() === "fallback" ? "估算" : "";
+    drawRuler(gauge.crown, prefix + "桥心板底", 0, archCrownY, 0, metrics.crownClearanceDisplay);
+    drawRuler(gauge.rib, prefix + "控高木肋", archRibAtX, archRibY, archRibAtZ, metrics.clearanceDisplay);
+
+    const hit = collision.hit;
+    gauge.hitRing.visible = !!hit;
+    if (hit) {
+      gauge.hitRing.position.set(hit.x, hit.y, hit.z);
+      gauge.hitRing.scale.setScalar(1.1 + 0.1 * Math.sin(animClock * 7));
+    }
+    gauge.waterRibbon.position.y = metrics.waterLevelY + 0.03;
+    gauge.waterBorder.position.y = metrics.waterLevelY + 0.05;
+  }
+
+  function replayPose(elapsed, { metrics, collision }) {
+    const pass = metrics.status !== "collision";
+    const duration = pass ? REPLAY_PASS_DURATION : REPLAY_COLLISION_DURATION;
+    const idle = elapsed === null;
+    const t = clamp(elapsed, 0, duration, 0);
+    const running = !idle && t < duration;
+    const eventTime = pass ? duration : BRAKE_TIME;
+    const approachX = seconds => {
+      const remaining = Math.max(0, 1 - seconds / STOP_TIME);
+      return collision.stallX + (REPLAY_START_X - collision.stallX) * remaining ** 3;
+    };
+    const event = t < eventTime ? null : {
+      type: pass ? "pass" : "brake", time: eventTime, age: t - eventTime,
+      severity: pass ? 0 : clamp(-metrics.clearanceM / 2, 0.2, 1),
+      boatX: pass ? REPLAY_PASS_END_X : approachX(BRAKE_TIME),
+    };
+    let x = null, pitch = 0, phase = "idle";
+    if (!idle && pass) {
+      const u = smoothstep(0, duration, t);
+      x = REPLAY_START_X + (REPLAY_PASS_END_X - REPLAY_START_X) * u;
+      phase = running ? "passing" : "passed";
+    } else if (!idle) {
+      x = approachX(t);
+      phase = !running ? "stopped" : event ? "braking" : "approach";
+      if (event && running) {
+        pitch = -0.068 * Math.exp(-2.1 * event.age) * Math.sin(5.2 * event.age);
+      }
+    }
+    return {
+      boatXOverride: x, boatPitchRad: pitch, waterY: metrics.waterLevelY,
+      boatBaseY: metrics.boatBaseY, mastScaleY: metrics.mastScaleY,
+      replayActive: running, replayElapsed: idle ? null : t, replayDuration: duration,
+      replayPhase: phase, impactEvent: event,
+    };
+  }
+
+  function refreshGauge() {
+    const result = passage();
+    const pose = replayPose(replayElapsed, result);
+    if (active && !disposed) {
+      buildGauge();
+      updateGaugeVisual(result.metrics, result.collision, pose);
+    }
+    return pose;
   }
 
   function init() {
-    if (disposed) return getState();
-    measureBridge();
-    measureBoat();
-    buildGauge();
-    const metrics = computeMetrics(deltaWater, mastFoldDeg);
-    const collision = computeCollision(deltaWater, mastFoldDeg);
-    updateGaugeVisual(metrics, collision);
+    if (!disposed) {
+      measureBridge();
+      measureBoat();
+      buildGauge();
+      refreshGauge();
+    }
     return getState();
   }
 
   function setParams(patch = {}) {
     if (disposed) return getState();
     ensureMeasurements();
-    const safePatch = patch && typeof patch === "object" ? patch : {};
-    if (safePatch.deltaWater !== undefined) {
-      deltaWater = clamp(safePatch.deltaWater, DELTA_WATER_MIN, DELTA_WATER_MAX, deltaWater);
+    const dw = clamp(patch?.deltaWater, DELTA_WATER_MIN, DELTA_WATER_MAX, deltaWater);
+    const deg = clamp(patch?.mastFoldDeg, MAST_FOLD_MIN, MAST_FOLD_MAX, mastFoldDeg);
+    if (dw !== deltaWater || deg !== mastFoldDeg) {
+      if (replayElapsed !== null && !replayPose(replayElapsed, passage()).replayActive) replayElapsed = null;
+      deltaWater = dw;
+      mastFoldDeg = deg;
+      refreshGauge();
     }
-    if (safePatch.mastFoldDeg !== undefined) {
-      mastFoldDeg = clamp(safePatch.mastFoldDeg, MAST_FOLD_MIN, MAST_FOLD_MAX, mastFoldDeg);
-    }
-
-    const metrics = computeMetrics(deltaWater, mastFoldDeg);
-    const collision = computeCollision(deltaWater, mastFoldDeg);
-
-    // Keep an active replay synchronized with live slider adjustments.
-    if (replayActive) {
-      replayWillPass = metrics.clearanceCm >= 0;
-      replayDuration = replayWillPass ? REPLAY_PASS_DURATION : REPLAY_COLLISION_DURATION;
-      replayStopX = collision.stallX !== null ? collision.stallX : 4.5;
-    } else if (holdFinalX !== null && metrics.clearanceCm < 0) {
-      // Release parked post-pass boat if user changes parameters back into collision.
-      holdFinalX = null;
-    }
-
-    updateGaugeVisual(metrics, collision);
     return getState();
   }
 
   function getState() {
-    ensureMeasurements();
-    const metrics = computeMetrics(deltaWater, mastFoldDeg);
-    const collision = computeCollision(deltaWater, mastFoldDeg);
+    if (!disposed) ensureMeasurements();
+    const result = passage();
+    const { metrics, collision } = result;
+    const source = measurementSource();
+    const detail = metrics.status === "collision"
+      ? (metrics.clearanceM < 0 ? "桅顶超过木肋，需继续落桅。" : "船体采样点与桥拱相交，无法通过。")
+      : metrics.status === "tight" ? "满足通行条件，余量不足 40 cm。" : "达到实验设定的 40 cm 安全余量。";
     return {
-      deltaWater,
-      mastFoldDeg,
-      active,
-      archClearanceY: metrics.archClearanceY,
-      waterLevelY: metrics.waterLevelY,
-      mastTipY: metrics.mastTipY,
-      clearanceCm: metrics.clearanceCm,
-      status: metrics.status,
-      statusLabel: metrics.statusLabel,
-      explanation: metrics.explanation,
-      heroStallX: metrics.clearanceCm < 0 ? collision.stallX : null,
-      replayActive,
-      // Additional non-breaking physics telemetry for UI / inspection
-      archCrownY,
-      archRibAtX,
-      crownClearanceCm: metrics.crownClearanceCm,
-      criticalFoldDeg: metrics.criticalFoldDeg,
-      safeFoldDeg: metrics.safeFoldDeg,
-      airDraftM: metrics.airDraftM,
-      archMeasured,
-      boatMeasured,
+      deltaWater, mastFoldDeg, active, ...metrics, ...replayPose(replayElapsed, result),
+      explanation: (source === "fallback" ? "估算值。 " : "") +
+        "桥心净空 " + metrics.crownClearanceDisplay + "，控高木肋净空 " + metrics.clearanceDisplay + "。" + detail,
+      heroStallX: collision.stallX,
+      predictedHit: collision.hit ? { ...collision.hit } : null,
+      collides: collision.collides,
+      archCrownY, archRibAtX, archRibAtZ,
+      archCrownPoint: { x: 0, y: archCrownY, z: 0 },
+      archRibPoint: { x: archRibAtX, y: archRibY, z: archRibAtZ },
+      archMeasured, boatMeasured, measurementSource: source,
     };
   }
 
@@ -669,123 +631,56 @@ export function createBridgeLab(options = {}) {
     active = !!bool;
     if (active) {
       ensureMeasurements();
-      buildGauge();
-      const metrics = computeMetrics(deltaWater, mastFoldDeg);
-      const collision = computeCollision(deltaWater, mastFoldDeg);
-      updateGaugeVisual(metrics, collision);
+      refreshGauge();
     } else {
-      replayActive = false;
-      replayElapsed = 0;
-      holdFinalX = null;
-      lastPitchRad = 0;
+      replayElapsed = null;
       if (gauge) gauge.group.visible = false;
     }
     return active;
   }
 
   function triggerReplay() {
-    if (disposed) return REPLAY_TOUR_TIME;
-    ensureMeasurements();
-    const metrics = computeMetrics(deltaWater, mastFoldDeg);
-    const collision = computeCollision(deltaWater, mastFoldDeg);
-
-    replayWillPass = metrics.clearanceCm >= 0;
-    replayDuration = replayWillPass ? REPLAY_PASS_DURATION : REPLAY_COLLISION_DURATION;
-    replayStopX = collision.stallX !== null ? collision.stallX : 4.5;
-    replayElapsed = 0;
-    replayActive = true;
-    holdFinalX = null;
-    lastPitchRad = 0;
-
-    updateGaugeVisual(metrics, collision);
+    if (!disposed) sampleReplayAt(0);
     return REPLAY_TOUR_TIME;
   }
 
-  function update(dt, boatWorldPos) {
-    const safeDt = clamp(dt, 0, 0.1, 0);
-    animClock += safeDt;
-
-    if (!disposed) ensureMeasurements();
-
-    const metrics = computeMetrics(deltaWater, mastFoldDeg);
-    const collision = computeCollision(deltaWater, mastFoldDeg);
-
-    let boatXOverride = null;
-    let boatPitchRad = 0;
-
-    if (replayActive && !disposed) {
-      replayElapsed += safeDt;
-
-      if (replayWillPass) {
-        const u = clamp(replayElapsed / Math.max(0.1, replayDuration), 0, 1, 1);
-        const eased = u * u * (3 - 2 * u);
-        boatXOverride = REPLAY_START_X + (REPLAY_PASS_END_X - REPLAY_START_X) * eased;
-        boatPitchRad = 0.012 * Math.sin(replayElapsed * 1.5);
-        if (u >= 1) {
-          replayActive = false;
-          holdFinalX = active ? REPLAY_PASS_END_X : null;
-          lastPitchRad = 0;
-        } else {
-          lastPitchRad = boatPitchRad;
-        }
-      } else {
-        const approachDur = 3.2;
-        const u = clamp(replayElapsed / approachDur, 0, 1, 1);
-        const eased = 1 - (1 - u) * (1 - u) * (1 - u); // Decisive approach -> sharp halt
-        boatXOverride = REPLAY_START_X + (replayStopX - REPLAY_START_X) * eased;
-
-        if (replayElapsed < 2.7) {
-          boatPitchRad = 0.008 * Math.sin(replayElapsed * 1.8);
-        } else {
-          // Negative rz lifts the bow (which points along -x) under emergency braking.
-          const tau = replayElapsed - 2.7;
-          boatPitchRad = -0.068 * Math.exp(-2.1 * tau) * Math.sin(5.2 * tau) - 0.015 * Math.exp(-0.9 * tau);
-        }
-
-        if (replayElapsed >= replayDuration) {
-          replayActive = false;
-          holdFinalX = active ? replayStopX : null;
-          lastPitchRad = 0;
-        } else {
-          lastPitchRad = boatPitchRad;
-        }
-      }
-    } else if (active && holdFinalX !== null && !disposed) {
-      boatXOverride = holdFinalX;
-      // Gently relax any residual pitch back toward level.
-      lastPitchRad *= Math.exp(-6.0 * safeDt);
-      boatPitchRad = Math.abs(lastPitchRad) < 1e-4 ? 0 : lastPitchRad;
+  // Absolute seek, including rewinds and holds. null explicitly leaves replay mode.
+  // The outcome is determined by geometry, never by an externally forced verdict.
+  function sampleReplayAt(seconds) {
+    if (!disposed) {
+      ensureMeasurements();
+      replayElapsed = seconds == null ? null : Math.max(0, toFinite(seconds, 0));
+      animClock = replayElapsed ?? 0;
     }
+    return refreshGauge();
+  }
 
-    // Track optional caller boatWorldPos safely (unused when gauge is anchored at the arch).
-    const _boatX = readBoatPosX(boatWorldPos);
-    void _boatX;
-
-    if (active && !disposed) {
-      if (!gauge) buildGauge();
-      updateGaugeVisual(metrics, collision);
-    }
-
-    return {
-      boatXOverride: boatXOverride !== null && Number.isFinite(boatXOverride) ? boatXOverride : null,
-      boatPitchRad: Number.isFinite(boatPitchRad) ? boatPitchRad : 0,
-      waterY: metrics.waterLevelY,
-      mastScaleY: clamp(metrics.mastScaleY, 0.05, 1.0, 1.0),
-    };
+  function update(dt, boatWorldPos, absoluteElapsed, worldT) {
+    if (disposed) return replayPose(null, passage());
+    ensureMeasurements();
+    lastBoatX = readBoatPosX(boatWorldPos) ?? lastBoatX;
+    if (absoluteElapsed !== undefined) return sampleReplayAt(absoluteElapsed);
+    const step = Math.max(0, toFinite(dt, 0));
+    if (replayElapsed !== null) replayElapsed += step;
+    animClock = replayElapsed ?? (Number.isFinite(worldT) ? worldT : animClock + step);
+    return refreshGauge();
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     active = false;
-    replayActive = false;
-    holdFinalX = null;
+    replayElapsed = null;
     stallCache.clear();
     boatVertices = null;
     underGrid = null;
 
     if (gauge) {
-      for (let i = 0; i < gauge.objects.length; i++) disposeObject(gauge.objects[i]);
+      for (const obj of gauge.group.children) {
+        if (!obj.isSprite) obj.geometry.dispose();
+        obj.material.map?.dispose();
+        obj.material.dispose();
+      }
       if (gauge.group.parent) gauge.group.parent.remove(gauge.group);
       else if (scene && typeof scene.remove === "function") scene.remove(gauge.group);
       gauge = null;
@@ -798,6 +693,8 @@ export function createBridgeLab(options = {}) {
     getState,
     setActive,
     triggerReplay,
+    sampleReplayAt,
+    solveChallenge,
     update,
     dispose,
   };

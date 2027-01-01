@@ -5,7 +5,7 @@ import { LANDMARKS, TIME_PRESETS, ATTRIBUTION_DATA } from "./src/knowledge-data.
 import { createBridgeLab } from "./src/bridge-lab.js";
 import { createMobileControls } from "./src/mobile-controls.js";
 import { createAmbientAudio } from "./src/ambient-audio.js";
-import { createUIOverlay } from "./src/ui-overlay.js";
+import { createUIOverlay, setStoryOverlay } from "./src/ui-overlay.js";
 
 /* ====== 《汴京 · 清明》 —— 《清明上河图》三维水墨交互画卷 ====== */
 const Q = new URLSearchParams(location.search);
@@ -14,11 +14,32 @@ const AUTO = Q.has("auto") || SEEK != null;
 const FORCE_WALK = Q.has("walk") || (typeof __FORCE_WALK__ !== "undefined");
 const KIT_DIR = Q.get("kit") || "kit";
 const DET = Q.has("det");
+const STORY = Q.get("story") === "1";
+const QUALITY = {
+  high: { dpr: 1.5, samples: 4, shadow: 2048, particles: 700 },
+  "mobile-standard": { dpr: 1.1, samples: 2, shadow: 1024, particles: 300 },
+  "mobile-eco": { dpr: 0.85, samples: 0, shadow: 512, particles: 100 },
+};
+function detectQuality() {
+  const override = Q.get("quality");
+  if (override === "high") return "high";
+  if (override === "mid") return "mobile-standard";
+  if (override === "low") return "mobile-eco";
+  const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+    || (navigator.maxTouchPoints > 1 && matchMedia("(pointer: coarse)").matches);
+  const cores = navigator.hardwareConcurrency ?? 8;
+  const memory = navigator.deviceMemory ?? 8;
+  if (memory <= 2 || cores <= 2 || (mobile && (memory <= 4 || cores <= 4))) return "mobile-eco";
+  return mobile || memory <= 4 || cores <= 4 ? "mobile-standard" : "high";
+}
+const quality = detectQuality();
+const budget = QUALITY[quality];
 const NOUI = Q.has("noui");
 const TOTAL = 90;
 
 if (DET) document.body.classList.add("det");
 if (NOUI) document.body.classList.add("bj-noui");
+if (STORY) document.body.classList.add("bj-story");
 
 const rnd = (() => {
   let s = 20261116;
@@ -36,7 +57,39 @@ const _ss01 = (x) => {
 let assetsReady = false;
 let started = false;
 let activeLandmarkId = null;
-let pinsVisible = true;
+let pinsVisible = !STORY;
+const director = { camera: null, replayElapsed: undefined, showStoryLayer: STORY };
+let lastStepSec = SEEK ?? 0;
+let lastStepDt = 0;
+
+function syncStoryLayer() {
+  let layer = document.getElementById("story-layer");
+  if (!layer && director.showStoryLayer) {
+    layer = document.createElement("div");
+    layer.id = "story-layer";
+    Object.assign(layer.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: "20" });
+    document.body.appendChild(layer);
+  }
+  if (!layer) return;
+  if (layer.parentElement?.closest(".bj-ui")) document.body.appendChild(layer);
+  layer.hidden = !director.showStoryLayer;
+}
+
+if (DET || STORY) {
+  const style = document.createElement("style");
+  style.textContent = `
+    body.det .lb, body.det #fade, body.det #bj-pin-layer, body.det #bj-pin-layer * { transition:none!important }
+    body.det .grain { animation-play-state:paused; animation-delay:var(--bj-grain-delay,0s) }
+    body.det #bj-pin-layer * { animation:none!important }
+    body.bj-story .bj-ui[data-bj-ui], body.det.bj-pins .bj-ui[data-bj-ui] { display:block!important }
+    body.bj-story .bj-ui[data-bj-ui] > :not(#bj-pin-layer):not(#story-layer),
+    body.det.bj-pins .bj-ui[data-bj-ui] > :not(#bj-pin-layer):not(#story-layer) { display:none!important }
+    body #story-layer.bj-ui:not([hidden]) { display:block!important }
+    body #story-layer[hidden] { display:none!important }
+  `;
+  document.head.appendChild(style);
+}
+if (STORY) syncStoryLayer();
 let timeOverride = null; // null = follow tour time; [0..1] = 卯时晨雾 -> 午时晴光 -> 酉时暮色
 const splitState = { enabled: false, splitX: 0.5 };
 
@@ -52,10 +105,10 @@ const ambientAudio = createAmbientAudio({ volume: 0.72 });
 const cv = document.getElementById("gl");
 const renderer = new THREE.WebGLRenderer({
   canvas: cv,
-  antialias: true,
+  antialias: quality === "high",
   preserveDrawingBuffer: SEEK != null || DET,
 });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, budget.dpr));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -68,6 +121,7 @@ scene.fog = new THREE.FogExp2(FOG, 0.0105);
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 600);
 
 addEventListener("resize", () => {
+  renderer.setPixelRatio(Math.min(devicePixelRatio, budget.dpr));
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -108,7 +162,7 @@ const hemi = new THREE.HemisphereLight(0xfff0d0, 0x6a5a40, 1.25);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d8, 2.1);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(budget.shadow, budget.shadow);
 const sc = sun.shadow.camera;
 sc.left = -42;
 sc.right = 42;
@@ -120,15 +174,50 @@ sun.shadow.bias = -0.0004;
 scene.add(sun, sun.target);
 
 /* silk-tone grading patched into every standard material, so all 3D assets share one Song painted palette */
-function silk(mat, k = 1) {
+const ARCHITECTURE = new Set(["gate", "tavern", "caililou", "shophouse", "pavilion", "wall", "bridge"]);
+
+// Fragment-only: reconstruct world space from the standard instanced view position.
+// Keep raw split and geometric raycasts independent of the brush treatment.
+function architectureInkPatch(sh) {
+  sh.uniforms.uInkSplit = postU.uSplit;
+  sh.uniforms.uInkRes = postU.res;
+  sh.uniforms.uInkAmount = postU.ink;
+  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+    uniform float uInkSplit, uInkAmount;
+    uniform vec2 uInkRes;`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+    vec3 inkN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+    vec3 inkP = cameraPosition - (vec4(vViewPosition, 0.0) * viewMatrix).xyz;
+    float inkDepth = length(vViewPosition);
+    float inkWeight = uInkAmount * step(gl_FragCoord.x, uInkRes.x * uInkSplit);
+    float bend = length(fwidth(inkN));
+    float wall = (1.0 - smoothstep(0.07, 0.35, abs(inkN.y))) * (1.0 - smoothstep(0.01, 0.10, bend));
+    #ifdef USE_MAP
+      // Bias the mip level on broad vertical planes, retaining paint on joints and eaves.
+      vec3 wash = texture2D(map, vMapUv, 1.65).rgb * diffuse;
+      diffuseColor.rgb = mix(diffuseColor.rgb, wash, wall * inkWeight * 0.62);
+    #endif
+    float ridge = smoothstep(0.055, 0.36, bend);
+    float rim = 1.0 - smoothstep(0.06, 0.36, abs(dot(normal, normalize(vViewPosition))));
+    float eaves = smoothstep(1.6, 4.8, inkP.y) * smoothstep(0.12, 0.75, abs(inkN.y));
+    float grain = 0.90 + 0.10 * sin(dot(inkP, vec3(3.0, 11.0, 4.0)));
+    float inkStroke = max(ridge * (0.30 + 0.12 * eaves), rim * 0.34) * grain
+                    * inkWeight * (1.0 - smoothstep(16.0, 62.0, inkDepth));`)
+    .replace("#include <opaque_fragment>", `
+      outgoingLight = mix(outgoingLight, vec3(0.028, 0.019, 0.012), inkStroke);
+      #include <opaque_fragment>`);
+}
+
+function silk(mat, k = 1, assetName = null) {
+  const architecture = ARCHITECTURE.has(assetName);
   mat.onBeforeCompile = (sh) => {
+    if (architecture) architectureInkPatch(sh);
     sh.fragmentShader = sh.fragmentShader.replace(
       "#include <tonemapping_fragment>",
       `#include <tonemapping_fragment>
        { float l=dot(gl_FragColor.rgb,vec3(.299,.587,.114)); gl_FragColor.rgb=mix(vec3(l),gl_FragColor.rgb,.66)*vec3(1.07,1.0,.84); }`
     );
   };
-  mat.customProgramCacheKey = () => "silk" + k;
+  mat.customProgramCacheKey = () => "silk" + k + (architecture ? "-architecture" : "");
 }
 
 /* ---------- terrain + upgraded Bian River water ---------- */
@@ -216,6 +305,8 @@ const waterU = {
   riverHalfW: { value: RIVER },
   uBoats: { value: Array.from({ length: MAX_BOATS }, () => new THREE.Vector4(9999, 0, -1, 0)) },
   uBoatCount: { value: 0 },
+  uImpactPos: { value: new THREE.Vector2() },
+  uImpactTime: { value: -1 }, // Seconds since brake onset. Visual staging only.
 };
 
 {
@@ -249,6 +340,8 @@ const waterU = {
         uniform vec3 fogC, skyTop, skyBot, sunDir, sunCol;
         uniform vec4 uBoats[MAX_BOATS];
         uniform int uBoatCount;
+        uniform vec2 uImpactPos;
+        uniform float uImpactTime;
 
         varying vec3 vW;
         varying float vFog;
@@ -392,6 +485,19 @@ const waterU = {
           c = mix(c, wakeCol, bankLap * 0.14 * (1.0 - bridgeShade * 0.6));
           c = mix(c, wakeCol, wakeShimmer * 0.34 * (0.45 + 0.55 * lightOpen));
 
+          // 急刹船头两圈墨纹，纯视觉演绎，不参与水位或净空测量。
+          if (uImpactTime >= 0.0 && uImpactTime < 2.6) {
+            float age = uImpactTime;
+            float radius = length(vW.xz - uImpactPos) + (n2.x - 0.5) * 0.14;
+            float front = 0.45 + age * 2.25;
+            vec2 dist = abs(radius - vec2(front, front - 0.65));
+            vec2 rings = 1.0 - smoothstep(vec2(0.018), vec2(0.15), dist);
+            float strength = max(rings.x, rings.y * 0.78 * smoothstep(0.16, 0.36, age))
+                           * (1.0 - smoothstep(0.38, 2.6, age));
+            c = mix(c, inkCol, strength * 0.78);
+            c = mix(c, wakeCol, strength * (0.18 + 0.48 * n1.x));
+          }
+
           float NoH = max(dot(N, H), 0.0);
           float sheen = pow(max(NoH, 1e-4), 24.0) * 0.13;
           float glintMask = smoothstep(0.46, 0.84, n2.x * 0.65 + (w4 * 0.5 + 0.5) * 0.35);
@@ -416,12 +522,12 @@ const waterU = {
 /* ---------- 水墨后期 + 实时分屏对比（uSplit） ---------- */
 const _db = new THREE.Vector2();
 renderer.getDrawingBufferSize(_db);
-let rtSamples = 4;
+let rtSamples = Math.min(budget.samples, renderer.capabilities.maxSamples);
 try {
   const gl = renderer.getContext();
   const dbg = gl.getExtension("WEBGL_debug_renderer_info");
   const renStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "") : "";
-  if (/SwiftShader|llvmpipe|Software/i.test(renStr)) rtSamples = 0;
+  if (!["high", "mid", "low"].includes(Q.get("quality")) && /SwiftShader|llvmpipe|Software/i.test(renStr)) rtSamples = 0;
 } catch { /* ignore */ }
 const rt = new THREE.WebGLRenderTarget(_db.x, _db.y, {
   samples: rtSamples,
@@ -548,7 +654,9 @@ postScene.add(
             float edgeL = smoothstep(0.065, 0.24, abs(ll - l0) + abs(lr - l0) + abs(lu - l0) + abs(ld - l0)) * 0.58;
 
             float broken = smoothstep(0.26, 0.60, n(vUv * res * 0.022 + 3.0) * 0.6 + n(vUv * res * 0.09) * 0.4);
-            float edge = clamp(edgeD * 0.88 + edgeL * 0.72, 0.0, 1.0) * ink * (1.0 - smoothstep(45.0, 130.0, d0)) * mix(0.38, 1.0, broken);
+            float contour = edgeD * 0.90 * (1.0 - smoothstep(38.0, 110.0, d0));
+            float detail = edgeL * 0.38 * (1.0 - edgeD) * (1.0 - smoothstep(9.0, 35.0, d0));
+            float edge = clamp(contour + detail, 0.0, 1.0) * ink * mix(0.38, 1.0, broken);
 
             c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
             c = pow(max(clamp(c, 0.0, 1.0), vec3(1e-5)), vec3(1.0 / 2.2));
@@ -680,11 +788,11 @@ const CAPS = [
   { a: 0.05, b: 5.6, title: "清明上河图", sub: "北宋 · 张择端 · 汴京三维" },
   { a: 18.5, b: 25.5, chap: "郊野", line: "汴京城外，清明时节。<br>柳未青，雾未散，<br>扫墓的人已在路上。" },
   { a: 27, b: 36.5, chap: "汴河", line: "漕运咽喉。<br>南北货物，皆由此入京。" },
-  { a: 45.0, b: 49, chap: "虹桥", line: "无柱木拱，横跨汴河。<br>船桅未落，桥上众人屏息。" },
-  { a: 49.4, b: 56.4, bl: true, chap: "", line: "一船将撞未撞，<br>呼喊声里，太平与险，只隔一桅。" },
-  { a: 66.2, b: 69.8, chap: "入城", line: "驼队出城，城防松弛，<br>兵卒饮酒——繁华之下，已有隐忧。" },
+  { a: 45.0, b: 49, chap: "虹桥", line: "无柱木拱，横跨汴河。<br>画中漕船正放倒桅杆。" },
+  { a: 49.4, b: 56.4, bl: true, chap: "", line: "若落桅迟了，会发生什么？<br>眼前的急刹，是三维模型推演。" },
+  { a: 66.2, b: 69.8, chap: "入城", line: "驼队穿过城门。<br>城防是否松弛，学者有不同解读。" },
   { a: 70.3, b: 72.8, chap: "城楼", line: "城楼巍然，<br>台阶之下，驼铃与行人络绎。" },
-  { a: 74.6, b: 77.2, chap: "街市", line: "孙羊店前，彩楼欢门，<br>买卖、吆喝、闲谈，各有营生。" },
+  { a: 74.6, b: 77.2, chap: "说书", line: "宋人笔下有说话艺人。<br>河岸旗幡，是本作添景。" },
   { a: 78.4, b: 81, chap: "医铺", line: "「赵太丞家」招牌之下，<br>问诊抓药，生老病死也在画里。" },
   { a: 82.8, b: 86.2, line: "一卷长图，一座城的一天。" },
   {
@@ -884,6 +992,7 @@ function setTimeOfDay(valOrNull) {
 
 function setPinsVisible(enabled) {
   pinsVisible = Boolean(enabled);
+  document.body.classList.toggle("bj-pins", pinsVisible);
   ui.updateState({ pinsVisible });
 }
 
@@ -1179,6 +1288,7 @@ function focusBridgeLabCamera(opts = {}) {
 function setBridgeLabActive(active, opts = {}) {
   if (!bridgeLab) return;
   const on = Boolean(active);
+  director.replayElapsed = undefined;
   bridgeLab.setActive(on);
   if (on) {
     focusBridgeLabCamera(opts);
@@ -1202,6 +1312,7 @@ function triggerBridgeLabReplay(opts = {}) {
   if (!bridgeLab.getState().active) {
     bridgeLab.setActive(true);
   }
+  director.replayElapsed = undefined;
   bridgeLab.triggerReplay();
   const distToBridgeView = cam.pos.distanceTo(new THREE.Vector3(...BRIDGE_LAB_CAM));
   if (opts.instant || cam.mode !== "tour" || distToBridgeView > 14) {
@@ -1346,12 +1457,13 @@ const ui = createUIOverlay({
     onTogglePins: (enabled) => {
       setPinsVisible(enabled);
     },
-    onBridgeLabToggle: (active) => {
+    onBridgeLabToggle: (active, opts) => {
       if (!assetsReady) return;
-      setBridgeLabActive(active);
+      setBridgeLabActive(active, opts);
     },
     onBridgeLabParams: (params) => {
       if (!bridgeLab) return;
+      if (bridgeLab.getState().replayElapsed != null) bridgeLab.sampleReplayAt(null);
       const st = bridgeLab.setParams(params);
       ui.updateBridgeMetrics(st);
     },
@@ -1366,7 +1478,7 @@ const ui = createUIOverlay({
   },
 });
 
-if (AUTO || DET) {
+if (AUTO || DET || STORY) {
   ui.hideStart();
 }
 
@@ -1614,7 +1726,7 @@ async function loadAsset(name) {
     if (m.emissiveMap) m.emissiveMap = null;
     if (name === "willow") m.color.setRGB(1.0, 1.45, 0.62);
     if (name === "pine") m.color.setRGB(0.86, 0.98, 0.84);
-    silk(m, 1);
+    silk(m, 1, name);
     const mw = o.matrixWorld.clone();
     if (HUMANS.includes(name)) walkPatch(m, o.geometry, KIT[name][2]);
     else if (name === "camel" || name === "donkey") legPatch(m, o.geometry, KIT[name][2], name === "donkey" ? -1 : 1);
@@ -1624,13 +1736,13 @@ async function loadAsset(name) {
   let keel = 0;
   if (name === "boat") {
     const rc = new THREE.Raycaster();
-    let lo = 1e9;
+    let lo = Infinity;
     for (let k = -3; k <= 3; k++) {
       rc.set(new THREE.Vector3(ctr.x + k * sz.x * 0.07, box.min.y - 5, ctr.z), new THREE.Vector3(0, 1, 0));
       const h = rc.intersectObject(root, true);
       if (h.length) lo = Math.min(lo, h[0].point.y);
     }
-    keel = (lo - box.min.y) * s;
+    keel = Number.isFinite(lo) ? (lo - box.min.y) * s : null;
     boatFoldU.hingeY.value = _clamp(sz.y * s * 0.4627, 0.5, 4.2);
   }
   return { name, norm, parts, h: sz.y * s, w: sz.x * s, d: sz.z * s, keel };
@@ -1748,7 +1860,7 @@ for (let i = 0; i < 6; i++) addStatic("willow", R(-40, 70), R(RIVER + 0.6, RIVER
 /* ===== animated entities ===== */
 const bobY = (t, ph, a = 0.03) => Math.abs(Math.sin(t * 2.2 + ph)) * a * bobK;
 const BOAT_DRAFT = 0.85;
-const boatY = (sc, bob) => curWaterY - (ASSETS.boat ? ASSETS.boat.keel : 0.5) * sc - BOAT_DRAFT + bob;
+const boatY = (sc, bob) => curWaterY - (ASSETS.boat?.keel ?? 0.4813) * sc - BOAT_DRAFT + bob;
 
 const QUEUE_X = 10.8;
 const SLOT = 14;
@@ -1786,52 +1898,14 @@ oppBoatDyn = addDyn("boat", (t) => {
 
 heroBoatDyn = addDyn("boat", (t) => {
   const k = THREE.MathUtils.smoothstep(t, 20, 49);
-  return { x: 34 - (34 - heroStall()) * k, y: boatY(1.0, Math.sin(t * 1.3) * 0.06), z: 0.0 + Math.sin(t * 0.6) * 0.05, ry: (1 - k) * 0.03, s: 1.0 };
+  return { x: heroStall() + (34 - heroStall()) * (1 - k), y: boatY(1.0, Math.sin(t * 1.3) * 0.06), z: 0.0 + Math.sin(t * 0.6) * 0.05, ry: (1 - k) * 0.03, s: 1.0 };
 });
 
-// Measured hero boat stall coordinate against actual bridge arch underside
-const HERO_S = 1.0;
-let _stall = null;
+// Freeze the lab's neutral-water, upright-mast result for the 90 s tour.
 const bridgeMeshes = [];
+let tourStallX = 4.5;
 function heroStall() {
-  if (_stall !== null) return _stall;
-  const A = ASSETS.boat;
-  if (!A || !bridgeMeshes.length) return 4.5;
-  const pts = [];
-  const v = new THREE.Vector3();
-  for (const part of A.parts) {
-    const pos = part.geo.attributes.position;
-    const m = new THREE.Matrix4().multiplyMatrices(A.norm, part.mw);
-    for (let i = 0; i < pos.count; i += 5) pts.push(v.fromBufferAttribute(pos, i).applyMatrix4(m).clone());
-  }
-  const rc = new THREE.Raycaster();
-  const XS = [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5];
-  const ZS = [];
-  for (let z = -11; z <= 11; z += 0.25) ZS.push(z);
-  const under = XS.map((x) =>
-    ZS.map((z) => {
-      rc.set(new THREE.Vector3(x, -3, z), new THREE.Vector3(0, 1, 0));
-      const h = rc.intersectObjects(bridgeMeshes, false);
-      return h.length ? h[0].point.y : Infinity;
-    })
-  );
-  const y0 = WATER_Y - A.keel * HERO_S - BOAT_DRAFT;
-  const hits = (xc) => {
-    for (const q of pts) {
-      const wx = xc + q.x * HERO_S;
-      const wy = y0 + q.y * HERO_S;
-      const wz = q.z * HERO_S;
-      if (Math.abs(wx) > 2.7 || Math.abs(wz) > 11) continue;
-      const xi = Math.min(5, Math.max(0, Math.round(wx + 2.5)));
-      const zi = Math.min(ZS.length - 1, Math.max(0, Math.round((wz + 11) / 0.25)));
-      if (wy > under[xi][zi] - 0.05) return true;
-    }
-    return false;
-  };
-  let xc = 16;
-  while (xc > -2 && !hits(xc)) xc -= 0.1;
-  _stall = xc + 0.6;
-  return _stall;
+  return tourStallX;
 }
 window.__heroStall = () => heroStall();
 
@@ -2009,6 +2083,9 @@ for (let i = 0; i < 6; i++) {
 
 /* ---- shop signs with Song calligraphy ---- */
 function makeSign(text, w, h, vertical) {
+  // Separate stream so sign artwork never shifts crowd or smoke seeds.
+  let seed = 0x51a72 ^ text.codePointAt(0);
+  const signRandom = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const c = document.createElement("canvas");
   c.width = vertical ? 256 : 1024;
   c.height = vertical ? 1024 : 256;
@@ -2016,8 +2093,8 @@ function makeSign(text, w, h, vertical) {
   g.fillStyle = "#c9b47d";
   g.fillRect(0, 0, c.width, c.height);
   for (let i = 0; i < 900; i++) {
-    g.fillStyle = `rgba(90,60,30,${Math.random() * 0.08})`;
-    g.fillRect(Math.random() * c.width, Math.random() * c.height, 2 + Math.random() * 14, 1);
+    g.fillStyle = `rgba(90,60,30,${signRandom() * 0.08})`;
+    g.fillRect(signRandom() * c.width, signRandom() * c.height, 2 + signRandom() * 14, 1);
   }
   g.strokeStyle = "#5a2a18";
   g.lineWidth = 14;
@@ -2132,8 +2209,26 @@ bridgeLab = createBridgeLab({
   waterBaseY: WATER_Y,
   boatDraft: BOAT_DRAFT,
 });
-bridgeLab.init();
-ui.updateBridgeMetrics(bridgeLab.getState());
+const tourPassage = bridgeLab.init();
+const labGauge = scene.getObjectByName("bridgeLabGauge");
+const gaugeLabels = labGauge.children.filter(o => o.isSprite).map(o => [o, o.scale.clone()]);
+// Frame the arch above the controls. Leave deterministic and custom cameras alone.
+function frameLabControls(active) {
+  if (active) {
+    // Fit the entire water range (-0.8 … +1 m) above the 34vh sheet.
+    // Center the pair of outward-facing labels on narrow phone screens.
+    const offsetX = (camera.aspect < 0.8 ? innerHeight * 0.052 : 0) - innerWidth * 0.08;
+    camera.setViewOffset(innerWidth, innerHeight, offsetX, innerHeight * 0.053, innerWidth * 1.16, innerHeight * 1.16);
+  } else if (camera.view?.enabled) camera.clearViewOffset();
+  for (const [sprite, scale] of gaugeLabels) {
+    sprite.scale.copy(scale).multiplyScalar(active ? Math.min(1.16, camera.aspect * 1.9) : 1);
+  }
+}
+addEventListener("resize", () => {
+  if (camera.view?.enabled) frameLabControls(true);
+});
+tourStallX = tourPassage.heroStallX ?? tourStallX;
+ui.updateBridgeMetrics(tourPassage);
 
 const tmp = new THREE.Matrix4();
 const tmpNormMw = new THREE.Matrix4();
@@ -2154,7 +2249,10 @@ function updateDyn(t, labFrame = null, labEngaged = false, labReplay = false) {
     if (d === heroBoatDyn) {
       if (labEngaged && labFrame) {
         if (labFrame.boatXOverride !== null) r.x = labFrame.boatXOverride;
-        r.rz = (r.rz || 0) + labFrame.boatPitchRad;
+        // Keep the visual mast and waterline on the same datum as the gauge.
+        r.y = labFrame.boatBaseY;
+        r.z = r.ry = 0;
+        r.rz = labFrame.boatPitchRad;
       } else if (cam.mode === "scroll") {
         // Give overhead handscroll view clean visual clearance east of the Rainbow Bridge deck edge
         r.x = Math.max(r.x, 8.2);
@@ -2265,7 +2363,7 @@ function updateSmoke(t) {
 }
 
 /* ---------- catkin / mist particles ---------- */
-const NP = 700;
+const NP = budget.particles;
 const pp = new Float32Array(NP * 3);
 const pv = [];
 for (let i = 0; i < NP; i++) {
@@ -2274,6 +2372,7 @@ for (let i = 0; i < NP; i++) {
   pp[i * 3 + 2] = R(-26, 26);
   pv.push([R(-0.3, 0.1), R(-0.08, 0.02), R(-0.1, 0.1)]);
 }
+const initialParticles = pp.slice();
 const pg = new THREE.BufferGeometry();
 pg.setAttribute("position", new THREE.BufferAttribute(pp, 3));
 const parts = new THREE.Points(pg, new THREE.PointsMaterial({ map: smokeTex, color: 0xfff6e0, size: 0.16, transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true }));
@@ -2491,7 +2590,7 @@ addEventListener("pointermove", (e) => {
 
 function endMouseDrag(e) {
   if (!mouseDrag.on || e.pointerId !== mouseDrag.id) return;
-  const wasClick = !mouseDrag.moved;
+  const wasClick = e.type === "pointerup" && !mouseDrag.moved;
   mouseDrag.on = false;
   mouseDrag.id = null;
   try {
@@ -2506,6 +2605,7 @@ function endMouseDrag(e) {
 }
 addEventListener("pointerup", endMouseDrag);
 addEventListener("pointercancel", endMouseDrag);
+cv.addEventListener("lostpointercapture", endMouseDrag);
 
 document.addEventListener("pointerlockchange", () => {
   wk.locked = document.pointerLockElement === cv;
@@ -2554,7 +2654,7 @@ addEventListener("keydown", (e) => {
   }
   const k = e.key.toLowerCase();
   if (k === "r") {
-    if (!e.repeat && started) resetView();
+    if (!e.repeat && started && !bridgeLab?.getState().active) resetView();
     return;
   }
   if (cam.mode === "walk" || cam.mode === "scroll") {
@@ -2581,7 +2681,7 @@ const projectedPins = LANDMARKS.map((lm) => ({
 }));
 
 function projectLandmarks() {
-  if (!pinsVisible || DET || NOUI || !started) return;
+  if (!pinsVisible || (NOUI && !STORY) || !started) return;
   const w = innerWidth;
   const h = innerHeight;
   camera.updateMatrixWorld();
@@ -2620,15 +2720,39 @@ function computeTourActiveLandmark(t) {
   return best;
 }
 
-function frame(now) {
-  if (DET) now = T * 1000;
-  const dt = DET ? 1 / 30 : Math.min(0.1, Math.max(0, (now - last) / 1000));
-  last = now;
+let previousCue = null;
+function updateImpact(t, labEngaged, labFrame) {
+  // In the tour the hero slows to a halt at t=49. Lab time is independent of world time.
+  const tourBrake = cam.mode === "tour" && t >= 48.5 && t < 51.1;
+  const event = labEngaged ? labFrame.impactEvent : tourBrake
+    ? { type: "brake", age: t - 48.5, severity: 1, boatX: heroBoatDyn?.fn(48.5).x ?? heroStall() }
+    : null;
+  const cue = event ? (labEngaged ? "lab-" : "tour-") + event.type : null;
+  waterU.uImpactTime.value = event?.type === "brake" ? event.age : -1;
+  if (event?.type === "brake") {
+    waterU.uImpactPos.value.set(event.boatX - (ASSETS.boat?.w ?? 10.5) * 0.5, 0);
+  }
+  if (cue && cue !== previousCue && started && !DET) {
+    if (event.type === "brake") ambientAudio.playBrakeImpact(event.severity);
+    else ambientAudio.playSafePass();
+  }
+  previousCue = cue;
+}
 
-  const manual = !DET && SEEK == null && !Q.has("cam");
+function frame(now, stepDt) {
+  const stepped = stepDt !== undefined;
+  const deterministic = DET || stepped;
+  const dt = deterministic ? stepDt ?? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
+  if (!stepped) last = now;
+  if (deterministic) {
+    now = T * 1000;
+    document.documentElement.style.setProperty("--bj-grain-delay", "-" + (T % 1.2) + "s");
+  }
+
+  const manual = !deterministic && SEEK == null && !Q.has("cam");
 
   // 1) Advance tour & world clocks cleanly (never jump wt to wall-clock!)
-  if (DET || SEEK != null) {
+  if (deterministic || SEEK != null) {
     cam.tourT = T;
     cam.wt = T;
   } else if (!started) {
@@ -2645,12 +2769,20 @@ function frame(now) {
     cam.wt += dt;
   }
 
-  const t = cam.mode === "walk" && !DET ? 40 : Math.min(cam.tourT, TOTAL);
+  const t = cam.mode === "walk" && !deterministic ? 40 : Math.min(cam.tourT, TOTAL);
 
   // 2) Compute camera pose in strict priority order
-  const flying = stepFly(dt);
+  const flying = !director.camera && stepFly(dt);
   if (!flying) {
-    if (Q.has("cam")) {
+    if (director.camera) {
+      const a = director.camera;
+      _cp.fromArray(a);
+      _lk.fromArray(a, 3);
+      if (camera.fov !== a[6]) {
+        camera.fov = a[6];
+        camera.updateProjectionMatrix();
+      }
+    } else if (Q.has("cam")) {
       const c = Q.get("cam").split(",").map(Number);
       _cp.set(c[0], c[1], c[2]);
       _lk.set(c[3], c[4], c[5]);
@@ -2685,7 +2817,7 @@ function frame(now) {
       const k = camAt(t);
       _cp.set(k[0], k[1], k[2]);
       _lk.set(k[3], k[4], k[5]);
-      if (!DET) _cp.y += Math.sin((now / 1000) * 0.7) * 0.05;
+      if (!deterministic) _cp.y += Math.sin((now / 1000) * 0.7) * 0.05;
     }
   }
 
@@ -2696,7 +2828,7 @@ function frame(now) {
   sky.position.copy(_cp);
   camNow.copy(_cp);
 
-  if (!flying && !Q.has("cam")) {
+  if (!director.camera && !flying && !Q.has("cam")) {
     const SS = THREE.MathUtils.smoothstep;
     const targetFov =
       cam.mode === "walk"
@@ -2706,7 +2838,7 @@ function frame(now) {
           : cam.orbitActive
             ? camera.fov
             : 48 + 6 * SS(t, 6, 10) - 14 * SS(t, 82, 86);
-    if (Math.abs(camera.fov - targetFov) > 0.01) {
+    if (Math.abs(camera.fov - targetFov) > (deterministic ? 0 : 0.01)) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
     }
@@ -2767,15 +2899,16 @@ function frame(now) {
   waterU.sunInt.value = sun.intensity;
   waterU.time.value = now / 1000;
 
+  const wt = deterministic || SEEK == null ? cam.wt : t;
   // 4) Rainbow Bridge Physics Lab update
   let labFrame = null;
-  let labState = null;
   let labEngaged = false;
   if (bridgeLab) {
-    labState = bridgeLab.getState();
+    const labState = bridgeLab.getState();
     labEngaged = Boolean(labState.active || labState.replayActive);
     if (labEngaged) {
-      labFrame = bridgeLab.update(dt, heroBoatPos);
+      const boat = heroBoatDyn?.fn(wt) ?? heroBoatPos;
+      labFrame = bridgeLab.update(dt, boat, director.replayElapsed, deterministic ? wt : undefined);
       curWaterY = labFrame.waterY;
       if (waterMesh) waterMesh.position.y = curWaterY;
       boatFoldU.rad.value = THREE.MathUtils.degToRad(labState.mastFoldDeg);
@@ -2787,18 +2920,20 @@ function frame(now) {
   }
 
   // 5) Update animated entities, smoke & mist
-  const wt = DET || SEEK != null ? t : cam.wt;
   wk.t = wt;
-  updateDyn(wt, labFrame, labEngaged, Boolean(labState && labState.replayActive));
+  updateDyn(wt, labFrame, labEngaged, !!labFrame?.replayActive);
+  updateImpact(wt, labEngaged, labFrame);
   updateSmoke(wt);
   walkU.time.value = wt;
 
   for (let i = 0; i < NP; i++) {
-    pp[i * 3] += pv[i][0] * dt;
-    pp[i * 3 + 1] += pv[i][1] * dt + Math.sin(now / 900 + i) * 0.003;
-    pp[i * 3 + 2] += pv[i][2] * dt;
-    if (pp[i * 3] < -72) pp[i * 3] = 76;
-    if (pp[i * 3 + 1] < 0.3) pp[i * 3 + 1] = 10;
+    // Analytic drift and integrated sway: direct seeks, repeats and 30/60 fps agree.
+    const ix = i * 3;
+    const x = initialParticles[ix] + pv[i][0] * wt;
+    const y = initialParticles[ix + 1] + pv[i][1] * wt + 0.081 * (Math.cos(i) - Math.cos(wt / 0.9 + i));
+    pp[ix] = x < -72 ? wrap(x, -72, 148) : x;
+    pp[ix + 1] = y < 0.3 ? wrap(y, 0.3, 9.7) : y;
+    pp[ix + 2] = initialParticles[ix + 2] + pv[i][2] * wt;
   }
   pg.attributes.position.needsUpdate = true;
 
@@ -2806,19 +2941,21 @@ function frame(now) {
   const showWide = manual
     ? started && cam.mode === "tour" && !cam.orbitActive && !cam.fly && (t < 7.5 || t > 83.5)
     : cam.mode === "tour" && (t < 7.5 || t > 83.5);
-  document.body.classList.toggle("wide", showWide);
+  document.body.classList.toggle("wide", showWide && !STORY);
 
   const fade = el("fade");
   if (fade) {
     fade.style.opacity =
-      SEEK != null || !started || cam.mode !== "tour" || cam.orbitActive
+      STORY || SEEK != null || !started || cam.mode !== "tour" || cam.orbitActive
         ? 0
         : t < 0.18
           ? 1 - t / 0.18
           : 0;
   }
 
-  if (started && cam.mode === "tour" && (!manual || (!cam.orbitActive && !cam.fly))) {
+  if (STORY) {
+    clearCaptions();
+  } else if (started && cam.mode === "tour" && (!manual || (!cam.orbitActive && !cam.fly))) {
     captions(t);
   } else if (DET && cam.mode === "tour") {
     captions(t);
@@ -2826,6 +2963,7 @@ function frame(now) {
     clearCaptions();
   }
 
+  if (started && DET && (STORY || document.body.classList.contains("bj-pins"))) projectLandmarks();
   if (started && !DET) {
     const audioTod = timeOverride !== null ? timeOverride : _clamp(0.18 + (t / TOTAL) * 0.62, 0, 1);
     ambientAudio.update(_cp.x, audioTod);
@@ -2853,22 +2991,27 @@ function frame(now) {
   postU.ink.value = Q.has("noink") ? 0 : 1;
   postU.uExposure.value = renderer.toneMappingExposure;
 
+  const frameControls = labEngaged && !deterministic && !STORY && !NOUI && !director.camera && !Q.has("cam");
+  if (frameControls !== !!camera.view?.enabled) frameLabControls(frameControls);
+  // The world-space sprites, ring and contact marker would disclose the answer.
+  if (ui.concealGauge && !deterministic) labGauge.visible = false;
   renderer.setRenderTarget(rt);
   renderer.render(scene, camera);
   renderer.setRenderTarget(null);
   renderer.render(postScene, postCam);
+  if (labEngaged && !deterministic) ui.onBridgeFrame(cv, labFrame);
 
-  if (!DET) requestAnimationFrame(frame);
+  if (!deterministic) requestAnimationFrame(frame);
 }
 
 /* ---------- startup & auto/deterministic modes ---------- */
 assetsReady = true;
 ui.setReady();
 
-if (AUTO || DET) {
+if (AUTO || DET || STORY) {
   started = true;
   ui.hideStart();
-  if (!DET && SEEK == null) ambientAudio.start();
+  if (!DET && !STORY && SEEK == null) ambientAudio.start();
   if (FORCE_WALK) {
     walkReset();
     wk.on = true;
@@ -3020,12 +3163,16 @@ window.__scene = scene;
 window.__dyn = dyn;
 window.__updateDyn = updateDyn;
 window.__dims2 = () => ({ boatKeel: ASSETS.boat && ASSETS.boat.keel });
-window.__step = (v) => {
-  T = v;
-  cam.tourT = v;
-  cam.orbitActive = false;
-  cam.fly = null;
-  frame(v * 1000);
+window.__step = (sec, stepDt) => {
+  if (!Number.isFinite(sec)) throw new TypeError("Expected world time in seconds");
+  lastStepDt = Math.max(0, Number.isFinite(stepDt) ? stepDt : sec - lastStepSec);
+  lastStepSec = sec;
+  T = cam.tourT = sec;
+  if (!STORY) {
+    cam.orbitActive = false;
+    cam.fly = null;
+  }
+  frame(sec * 1000, lastStepDt);
 };
 
 addEventListener("pagehide", () => {
@@ -3085,8 +3232,12 @@ window.__bj = {
   setScrollX: (x) => {
     cam.scroll.targetX = _clamp(x, -65, 65);
   },
+  solveChallenge: (params) => bridgeLab.solveChallenge(params),
   getState: () => ({
     started,
+    quality,
+    worldT: cam.wt,
+    fov: camera.fov,
     mode: cam.mode,
     playing: cam.playing,
     orbitActive: cam.orbitActive,
@@ -3103,5 +3254,78 @@ window.__bj = {
     bridgeLab: bridgeLab ? bridgeLab.getState() : null,
     camPos: [cam.pos.x, cam.pos.y, cam.pos.z],
     camLook: [cam.look.x, cam.look.y, cam.look.z],
+  }),
+};
+
+// Frame patches render synchronously. Omitted fields persist. null releases the
+// custom camera, time override or absolute replay and returns control to the tour.
+function setFrameState(patch = {}) {
+  if (!started) {
+    started = true;
+    ui.hideStart();
+  }
+  if (patch.cam !== undefined) {
+    const c = patch.cam;
+    if (c === null) director.camera = null;
+    else {
+      const pose = Array.isArray(c) ? c : [
+        ...(c.pos ?? c.position ?? []), ...(c.look ?? c.target ?? c.lookAt ?? []), c.fov,
+      ];
+      if (pose.length < 6 || !pose.slice(0, 6).every(Number.isFinite) || !Number.isFinite(pose[6] ?? 48)) {
+        throw new TypeError("Invalid camera pose");
+      }
+      director.camera = [...pose.slice(0, 6), _clamp(pose[6] ?? 48, 1, 175)];
+    }
+    cam.orbitActive = false;
+    cam.fly = null;
+  }
+  if (patch.split !== undefined) {
+    const split = patch.split;
+    if (Number.isFinite(split)) {
+      splitState.splitX = _clamp(split, 0, 1);
+      splitState.enabled = splitState.splitX < 1;
+      applySplitUniform(splitState.splitX);
+      ui.updateState({ splitEnabled: splitState.enabled, splitX: splitState.splitX });
+    } else setSplitCompare(split?.enabled ?? !!split, split?.splitX);
+  }
+  if (patch.timeOfDay !== undefined) {
+    const preset = TIME_PRESETS.find(p => p.id === patch.timeOfDay);
+    setTimeOfDay(preset?.value ?? patch.timeOfDay);
+  }
+  if (patch.showPins !== undefined) setPinsVisible(patch.showPins);
+  if (patch.showStoryLayer !== undefined) director.showStoryLayer = !!patch.showStoryLayer;
+  if (STORY || patch.showStoryLayer !== undefined) syncStoryLayer();
+  const lab = patch.bridgeLab;
+  if (lab !== undefined) {
+    const on = typeof lab === "object" && lab !== null ? lab.active ?? lab.enabled ?? true : !!lab;
+    if (typeof lab === "object" && lab) bridgeLab.setParams(lab);
+    if (on !== bridgeLab.getState().active) bridgeLab.setActive(on);
+    if (!on) director.replayElapsed = undefined;
+  }
+  if (patch.replayElapsed !== undefined) {
+    if (patch.replayElapsed == null) {
+      director.replayElapsed = undefined;
+      bridgeLab.sampleReplayAt(null);
+    } else if (Number.isFinite(patch.replayElapsed)) {
+      if (lab === undefined && !bridgeLab.getState().active) bridgeLab.setActive(true);
+      if (bridgeLab.getState().active) director.replayElapsed = Math.max(0, patch.replayElapsed);
+    }
+  }
+  window.__step(patch.worldT ?? cam.wt, patch.stepDt);
+  return window.__bjDirector.getState();
+}
+
+window.__bjDirector = {
+  setFrameState,
+  setStoryOverlay: spec => setStoryOverlay(spec, bridgeLab.getState()),
+  solveChallenge: window.__bj.solveChallenge,
+  getState: () => ({
+    ...window.__bj.getState(),
+    stepDt: lastStepDt,
+    split: postU.uSplit.value,
+    timeOfDay: timeOverride,
+    showStoryLayer: director.showStoryLayer,
+    showPins: pinsVisible,
+    qualitySettings: { ...budget, samples: rtSamples, pixelRatio: renderer.getPixelRatio() },
   }),
 };
