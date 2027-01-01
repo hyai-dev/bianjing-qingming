@@ -1,0 +1,202 @@
+{
+  "title": "汴京 · 清明｜一根桅杆，差一度",
+  "duration": 165,
+  "shots": [
+    {
+      "id": "S01-hook-45deg", "start": 0, "end": 15,
+      "cuts": [
+        {
+          "at": 0, "worldT": [41, 47], "timeOfDay": 0.47,
+          "cam": [20, 7.8, -14, 5, 3, 0, 48], "to": [13.2, 5.4, -7.8, 0.6, 2.6, 0, 48],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 45 }, "replayElapsed": [0, 2.7],
+          "expect": { "crown": 65, "rib": -74 },
+          "overlay": { "title": "这船能过吗？", "hook": "桅杆已经放倒了 45°", "boundary": true, "subtitle": "只看桥心，桅顶上方还空着 65 厘米。" }
+        },
+        {
+          "at": 6, "worldT": 47, "timeOfDay": 0.47,
+          "cam": [13.2, 5.4, -7.8, 0.6, 2.6, 0, 48],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 45 }, "replayElapsed": 2.7,
+          "expect": { "crown": 65, "rib": -74 },
+          "overlay": { "title": "停船！", "hook": "再看朱红色的木肋", "compare": true, "provenance": "simulation", "subtitle": "金尺量的是桥心。到了木肋，桅顶反倒高出 74 厘米。" }
+        }
+      ]
+    },
+    {
+      "id": "S02-arch-mechanics", "start": 15, "end": 35,
+      "cuts": [
+        {
+          "at": 15, "worldT": [18, 25], "timeOfDay": 0.52,
+          "cam": [20, 6.8, -5, 0, 4.2, 0, 46], "to": [14, 2.4, 2, 0, 4, 0, 55],
+          "overlay": { "title": "无柱的虹桥", "provenance": "original", "subtitle": "沿着水面看过去，河心找不到一根桥柱。" }
+        },
+        {
+          "at": 22, "worldT": [25, 32], "timeOfDay": 0.52,
+          "cam": [9, 1, 3.2, 0, 4.2, 0, 57], "to": [1, 1.2, 2.8, -1, 5.3, 0, 61],
+          "overlay": { "title": "贯木成拱", "hook": "从桥下仰看", "provenance": "ai_staging", "subtitle": "把视线移到桥底，就能看见一根根木料交叠成拱。" }
+        },
+        {
+          "at": 29, "worldT": [38, 44], "timeOfDay": 0.52,
+          "cam": [12, 3, -6, -1, 3.8, 0, 49], "to": [9, 2.1, -5, -1, 3.9, 0, 48],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 45 }, "replayElapsed": 2.7,
+          "overlay": { "hook": "沿航线找最低点", "provenance": "simulation", "boundary": true, "subtitle": "船要穿过整座桥，桅顶得低于沿途最低的那根木肋。" }
+        }
+      ]
+    },
+    {
+      "id": "S03-one-degree", "start": 35, "end": 60,
+      "cuts": [
+        {
+          "at": 35, "worldT": [40, 50], "timeOfDay": 0.5,
+          "cam": [18, 6.4, -13, 4, 3, 0, 48], "to": [12, 5, -8, 0, 2.7, 0, 48],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 56 }, "replayElapsed": [0, 5.4],
+          "expect": { "rib": -2 },
+          "overlay": { "title": "56° · 撞拱", "hook": "常水位", "compare": true, "subtitle": "还差 2 厘米。回放在预测碰撞前刹住了船。" }
+        },
+        {
+          "at": 45, "worldT": [40, 50], "timeOfDay": 0.5,
+          "cam": [18, 6.4, -13, 4, 3, 0, 48], "to": [10, 6, -12, -4, 2.5, 0, 52],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 57 }, "replayElapsed": [0, 6.2],
+          "expect": { "rib": 5 },
+          "overlay": { "title": "57° · 险过", "hook": "船和水位都不变", "compare": true, "subtitle": "桅杆再放低一度，木肋下就有了 5 厘米的空隙。" }
+        },
+        {
+          "at": 55, "worldT": 45, "timeOfDay": 0.5,
+          "cam": [10, 2.7, -5.8, -1.2, 3.9, 0, 48],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 57 }, "replayElapsed": 4,
+          "overlay": { "title": "只差 1°", "hook": "木肋净空从 −2 cm 到 +5 cm", "boundary": true, "subtitle": "5 厘米够它通过。要是汴河涨了水呢？" }
+        }
+      ]
+    },
+    {
+      "id": "S04-flood-rescue", "start": 60, "end": 88,
+      "cuts": [
+        {
+          "at": 60, "worldT": [41, 49], "timeOfDay": 0.39,
+          "cam": [17.5, 6.2, -11, 3.5, 3, 0, 49], "to": [13.2, 5.4, -7.8, 0.6, 2.6, 0, 48],
+          "bridgeLab": { "deltaWater": 0.35, "mastFoldDeg": 60 }, "replayElapsed": [0, 5.4],
+          "expect": { "rib": -8 },
+          "overlay": { "title": "水位 +35 cm", "hook": "60° · 撞拱", "compare": true, "subtitle": "船随水涨，落到 60°，桅顶还高出 8 厘米。" }
+        },
+        {
+          "at": 68, "worldT": [41, 50], "timeOfDay": 0.39,
+          "cam": [17.5, 6.2, -11, 3.5, 3, 0, 49], "to": [10, 6, -12, -4, 2.5, 0, 52],
+          "bridgeLab": { "deltaWater": 0.35, "mastFoldDeg": 62 }, "replayElapsed": [0, 6.2],
+          "expect": { "rib": 7 },
+          "overlay": { "title": "62° · 贴拱", "hook": "水位 +35 cm", "compare": true, "subtitle": "这次能过，余量只有 7 厘米。" }
+        },
+        {
+          "at": 77, "worldT": [41, 52], "timeOfDay": 0.39,
+          "cam": [17.5, 6.2, -11, 3.5, 3, 0, 49], "to": [5.5, 9.2, -15, -5, 2, 0, 52],
+          "bridgeLab": { "deltaWater": 0.35, "mastFoldDeg": 68 }, "replayElapsed": [0, 6.2],
+          "expect": { "rib": 53 },
+          "overlay": { "title": "68° · 安全通过", "hook": "水位 +35 cm", "compare": true, "subtitle": "余量达到 53 厘米，超过了这场实验设定的 40 厘米安全线。" }
+        }
+      ]
+    },
+    {
+      "id": "S05-ink-sweep", "start": 88, "end": 108,
+      "cuts": [
+        {
+          "at": 88, "worldT": [55.5, 65.5], "timeOfDay": 0.52,
+          "cam": [-9.2, 4.6, -4.5, -26.2, 7.6, -20, 51], "to": [-12.6, 4, -5.8, -26, 8, -20, 53],
+          "sweep": [91.5, 94.5],
+          "overlay": { "title": "城楼入画", "hook": "三维渲染 → 宋画水墨", "subtitle": "盯住屋檐。墨线扫过，瓦片的边缘先显了出来。" }
+        },
+        {
+          "at": 98, "worldT": [38, 48], "timeOfDay": 0.54,
+          "cam": [18.4, 7, -11, 0, 3.8, 0, 46], "to": [13, 5.6, -9.6, 0, 3.6, 0, 50],
+          "sweep": [101.5, 104.5],
+          "overlay": { "title": "虹桥入画", "hook": "左边是水墨，右边是三维", "subtitle": "换回虹桥，同一艘船、同一道拱，也能在两种画法之间切换。" }
+        }
+      ]
+    },
+    {
+      "id": "S06-city-details", "start": 108, "end": 120,
+      "cuts": [
+        {
+          "at": 108, "worldT": [20, 24], "timeOfDay": 0.21,
+          "cam": [59, 2.1, 6.5, 64, 1.6, 11.6, 43], "to": [58, 2.2, 7.2, 62.8, 1.5, 11.6, 42],
+          "overlay": { "title": "郊野", "hook": "运炭的毛驴？", "provenance": "scholarship", "subtitle": "有学者推测，驴背的筐里装着木炭。" }
+        },
+        {
+          "at": 112, "worldT": [26, 30], "timeOfDay": 0.34,
+          "cam": [34, 5.5, -9.2, 22, 2.1, -4, 49], "to": [30, 3.6, -8.7, 20, 2.5, -4.3, 50],
+          "overlay": { "title": "汴河码头", "subtitle": "顺着船头看，码头边挤满了漕船。" }
+        },
+        {
+          "at": 116, "worldT": [41, 45], "timeOfDay": 0.48,
+          "cam": [13, 12, -15, 0, 5, -2, 46], "to": [9, 10, -12, 0, 5, -2, 48],
+          "overlay": { "title": "虹桥", "subtitle": "河上忙着行船，桥上忙着赶路。" }
+        }
+      ]
+    },
+    {
+      "id": "S06b-city-shops", "start": 120, "end": 132,
+      "cuts": [
+        {
+          "at": 120, "worldT": [55.5, 58.5], "timeOfDay": 0.52,
+          "cam": [-10, 3, -5.5, -24, 4, -16, 54], "to": [-13, 2.8, -6, -23, 3.4, -15, 52],
+          "overlay": { "title": "城门驼队", "subtitle": "驼队驮着货包走到城门前。" }
+        },
+        {
+          "at": 123, "worldT": [73, 76], "timeOfDay": 0.57,
+          "cam": [-29.6, 3.1, -13, -38.2, 2.3, -9, 48], "to": [-32, 3.2, -13, -38.5, 2, -9, 47],
+          "overlay": { "title": "河岸说书", "provenance": "ai_staging", "subtitle": "这一圈人，正听到哪一回？" }
+        },
+        {
+          "at": 126, "worldT": [77, 80], "timeOfDay": 0.63,
+          "cam": [-47, 4.1, 1.8, -52, 4.3, -14, 47], "to": [-50, 4.6, -1.2, -52.5, 4.5, -14, 45],
+          "overlay": { "title": "孙羊正店", "subtitle": "看彩楼旁边，酒楼的招牌竖着写。" }
+        },
+        {
+          "at": 129, "worldT": [80, 83], "timeOfDay": 0.69,
+          "cam": [-54, 4.3, -3, -59, 4.6, -14, 43], "to": [-56, 4.7, -5.2, -59, 4.6, -14, 40],
+          "overlay": { "title": "赵太丞家", "subtitle": "再往前，医铺的招牌横着挂。" }
+        }
+      ]
+    },
+    {
+      "id": "S07-provenance", "start": 132, "end": 150,
+      "cuts": [
+        {
+          "at": 132, "worldT": [56, 60], "timeOfDay": 0.56,
+          "cam": [-10, 3.2, -4, -23, 4.5, -16, 53], "to": [-12.5, 3.1, -5.5, -23, 4.4, -16, 52],
+          "overlay": { "title": "画上有什么？", "provenance": "original", "subtitle": "驼队和货包，在原卷上就能看见。" }
+        },
+        {
+          "at": 136, "worldT": [33, 37], "timeOfDay": 0.56,
+          "cam": [19, 7, -8.5, 0, 4, 0, 47], "to": [17, 6.5, -9, 0, 4, 0, 46],
+          "overlay": { "title": "桥叫什么？", "provenance": "literature", "subtitle": "《东京梦华录》分别记有虹桥和上土桥。这里沿用虹桥的通称。" }
+        },
+        {
+          "at": 140, "worldT": [62, 66], "timeOfDay": 0.56,
+          "cam": [-11.5, 3.5, -7, -25, 8, -19, 50], "to": [-13, 3.2, -7.4, -26, 9, -19.5, 50],
+          "overlay": { "title": "城防松弛？", "provenance": "scholarship", "subtitle": "从城门少见盘查读出画家的忧思，是余辉的一种解读。" }
+        },
+        {
+          "at": 144, "worldT": [45, 48], "timeOfDay": 0.56,
+          "cam": [12, 5.5, -9.5, 0, 2.8, 0, 48], "to": [11, 5.2, -9.1, 0, 2.8, 0, 47],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 45 }, "replayElapsed": [2.1, 5.1],
+          "overlay": { "title": "船头一顿", "provenance": "ai_staging", "subtitle": "急刹和水波，是我们为回放设计的动作。" }
+        },
+        {
+          "at": 147, "worldT": 47, "timeOfDay": 0.56,
+          "cam": [13.2, 5.4, -7.8, 0.6, 2.6, 0, 48],
+          "bridgeLab": { "deltaWater": 0, "mastFoldDeg": 45 }, "replayElapsed": 2.7,
+          "expect": { "crown": 65, "rib": -74 },
+          "overlay": { "title": "这 74 厘米呢？", "compare": true, "provenance": "simulation", "subtitle": "量的是眼前这座三维桥和这艘模型船。" }
+        }
+      ]
+    },
+    {
+      "id": "S08-outro-toy", "start": 150, "end": 165,
+      "cuts": [
+        {
+          "at": 150, "worldT": [75, 90], "timeOfDay": [0.72, 0.96],
+          "cam": [12, 13, 24, -4, 3, -5, 50], "to": [-16, 66, 97, -10, 1, -7, 46],
+          "overlay": { "title": "汴京 · 清明", "hook": "挑战码  V4-W100-S40", "subtitle": "水涨 1 米，还要留 40 厘米。点开 B 站 Toy，试试你会落桅几度？" }
+        }
+      ]
+    }
+  ]
+}

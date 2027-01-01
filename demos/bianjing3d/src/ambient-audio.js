@@ -101,6 +101,7 @@ export class AmbientAudio {
     this.echoIn.connect(dly).connect(damp).connect(wet).connect(this.master); damp.connect(fb).connect(dly);
     this._nodes.push(this.master, comp, this.echoIn, dly, damp, fb, wet);
     const brown = makeNoise(c, true, 4.5), pink = makeNoise(c, false, 4.0);
+    this.splashNoise = pink;
     this.water = this._loopNoise(brown, 420, 0.85, 0.11, 140, 0.12);   // Bian River water
     this.wind = this._loopNoise(pink, 560, 1.8, 0.08, 220, 0.05);      // Spring wind
     this.murmurA = this._loopNoise(pink, 360, 2.5, 0.37, 70, 0.001);   // Distant bustle low formant
@@ -214,6 +215,54 @@ export class AmbientAudio {
     });
   }
 
+  // Short-lived voices share the ambient master, compressor and echo send.
+  _cueTone(start, from, to, duration, gain, pan, send) {
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.frequency.setValueAtTime(from, start);
+    o.frequency.exponentialRampToValueAtTime(to, start + Math.min(0.13, duration));
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.linearRampToValueAtTime(gain, start + 0.009);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    o.connect(g);
+    this._routePan(g, pan, send);
+    o.start(start);
+    o.stop(start + duration + 0.02);
+  }
+
+  playBrakeImpact(severity = 1) {
+    if (!this.isRunning || this.muted || this.disposed) return false;
+    const c = this.ctx, t = c.currentTime;
+    const k = 0.35 + 0.65 * clamp(Number.isFinite(severity) ? severity : 1);
+    // Taut rope rising in pitch, followed by two low hull resonances.
+    this._cueTone(t, 310, 780, 0.24, 0.064 * k, -0.16, 0.16);
+    this._cueTone(t + 0.055, 133, 63, 0.64, 0.21 * k, 0, 0.14);
+    this._cueTone(t + 0.078, 198, 122, 0.31, 0.08 * k, 0.1, 0.15);
+    const src = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
+    src.buffer = this.splashNoise;
+    bp.type = "bandpass";
+    bp.Q.value = 0.75;
+    bp.frequency.setValueAtTime(1650, t);
+    bp.frequency.exponentialRampToValueAtTime(270, t + 0.94);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.65 * k, t + 0.16);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.45);
+    src.connect(bp).connect(g);
+    this._routePan(g, 0.18, 0.18);
+    src.start(t);
+    src.stop(t + 1.48);
+    return true;
+  }
+
+  playSafePass() {
+    if (!this.isRunning || this.muted || this.disposed) return false;
+    const t = this.ctx.currentTime, fundamental = PENTATONIC[5];
+    for (const [partial, gain, duration] of [[2, 0.085, 2.2], [3, 0.047, 1.55], [4, 0.025, 0.88]]) {
+      const hz = fundamental * partial;
+      this._cueTone(t, hz * 1.003, hz, duration, gain, 0.06, 0.65);
+    }
+    return true;
+  }
+
   _setMaster(val, tau = 0.12) {
     if (this.ctx && this.master) this.master.gain.setTargetAtTime(Math.max(0, val), this.ctx.currentTime, tau);
   }
@@ -234,6 +283,7 @@ export class AmbientAudio {
       try { n.disconnect(); } catch { /* ignore */ }
     }
     this._nodes = [];
+    this.splashNoise = null;
     if (this.ctx) { const ctx = this.ctx; this.ctx = null; try { ctx.close().catch(() => {}); } catch { /* ignore */ } }
   }
 }

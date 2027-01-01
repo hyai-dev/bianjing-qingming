@@ -13,7 +13,12 @@
     "film:qa": "node tools/qa-collide.mjs",
     "kit:optimize": "node tools/optimize-kit.mjs demos/bianjing3d/public/kit out/kit_opt",
     "kit:lite": "node tools/optimize-kit.mjs demos/bianjing3d/public/kit out/kit_lite --lite",
-    "zhihu:build": "node tools/build-zhihu.mjs"
+    "zhihu:build": "node tools/build-zhihu.mjs",
+    "toy:build": "node tools/build-bilibili-toy.mjs",
+    "toy:qa": "node tools/qa-toy.mjs",
+    "toy:release": "node tools/build-bilibili-toy.mjs && node tools/qa-toy.mjs",
+    "ai:contact": "node tools/render-aiyouzhi.mjs --contact-sheet",
+    "ai:render": "node tools/render-aiyouzhi.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
